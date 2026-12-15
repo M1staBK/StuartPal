@@ -69,6 +69,18 @@ class MainActivity : Activity() {
             })
         })
 
+        root.addView(sw("Show what he can stand on (red boxes) and the camera (blue) - for testing", "debug", false).apply {
+            setOnCheckedChangeListener { _, on -> CompanionService.instance?.setDebug(on) }
+        })
+        val camBtn = button("") {}
+        fun camText() { camBtn.text = "Camera side in landscape: " + (prefs.getString("camSide", "auto") ?: "auto") + "  (tap to change)" }
+        camBtn.setOnClickListener {
+            val next = when (prefs.getString("camSide", "auto")) { "auto" -> "left"; "left" -> "right"; else -> "auto" }
+            prefs.edit().putString("camSide", next).apply(); camText(); CompanionService.instance?.recalibrate()
+        }
+        camText()
+        root.addView(camBtn)
+
         root.addView(button("Show him") { CompanionService.instance?.setActive(true); refresh() })
         root.addView(button("Hide him") { CompanionService.instance?.setActive(false); refresh() })
         root.addView(button("Drop him in from the top") { CompanionService.instance?.dropIn() })

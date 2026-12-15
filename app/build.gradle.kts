@@ -9,8 +9,8 @@ android {
         applicationId = "com.stuartpal.minion"
         minSdk = 30
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "3.0"
     }
     // One fixed signing key, so every build can be installed over the last one.
     signingConfigs {
