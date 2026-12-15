@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Stuart Pal</string>
+    <string name="a11y_description">Lets your minion buddy appear on top of every app, know which app is in front, find the home-screen icons so he can climb them, and notice the keyboard so he stays out of your way. Nothing you type or read is stored or sent anywhere.</string>
+</resources>

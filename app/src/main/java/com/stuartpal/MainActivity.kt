@@ -1,21 +1,16 @@
 package com.stuartpal
 
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 
 class MainActivity : Activity() {
 
@@ -26,7 +21,6 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("pal", MODE_PRIVATE)
         val d = resources.displayMetrics.density
         val pad = (20 * d).toInt()
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad * 2, pad, pad)
@@ -37,46 +31,47 @@ class MainActivity : Activity() {
         fun button(txt: String, onClick: () -> Unit) = Button(this).apply {
             text = txt; isAllCaps = false; setOnClickListener { onClick() }
         }
+        fun sw(txt: String, key: String, def: Boolean) = Switch(this).apply {
+            text = txt; setTextColor(Color.WHITE); isChecked = prefs.getBoolean(key, def)
+            setPadding(0, pad / 2, 0, pad / 2)
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean(key, on).apply()
+            }
+        }
 
         root.addView(label("Stuart Pal", 28f, Color.parseColor("#FFD83B")))
         status = label("", 14f, Color.parseColor("#B8BCC8"))
         root.addView(status)
 
-        root.addView(button("1. Allow drawing over other apps") {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        root.addView(button("1. Turn him on in Accessibility settings") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
-        root.addView(button("2. Allow usage access (so he knows which app you're in)") {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-        })
+        root.addView(label(
+            "Find \"Stuart Pal\" (maybe under Installed apps) and switch it on. If the switch is greyed out: " +
+                "Settings > Apps > Stuart Pal > ⋮ > Allow restricted settings.", 12f, Color.parseColor("#8A8FA0")))
 
-        root.addView(Switch(this).apply {
-            text = "Roam in every app (otherwise he sits/sleeps outside the home screen)"
-            setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("roamAll", false)
-            setPadding(0, pad, 0, pad)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("roamAll", on).apply() }
-        })
+        root.addView(sw("Home screen: gravity, walking, climbing icons", "homePhysics", true))
+        root.addView(sw("Gravity in every app too (otherwise he stays where you put him)", "roamAll", false))
 
         val sizeLabel = label("", 14f, Color.WHITE)
-        val cur = prefs.getInt("size", 44)
+        val cur = prefs.getInt("size", 64)
         sizeLabel.text = "Size: $cur dp"
         root.addView(sizeLabel)
         root.addView(SeekBar(this).apply {
-            max = 50; progress = cur - 30
+            max = 80; progress = cur - 40
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
-                    sizeLabel.text = "Size: ${p + 30} dp"
-                }
+                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { sizeLabel.text = "Size: ${p + 40} dp" }
                 override fun onStartTrackingTouch(s: SeekBar) {}
                 override fun onStopTrackingTouch(s: SeekBar) {
-                    prefs.edit().putInt("size", s.progress + 30).apply()
-                    if (CompanionService.running) { stopBuddy(); startBuddy() }
+                    prefs.edit().putInt("size", s.progress + 40).apply()
+                    CompanionService.instance?.rebuild()
                 }
             })
         })
 
-        root.addView(button("Wake him up!") { startBuddy() })
-        root.addView(button("Put him to bed") { stopBuddy() })
+        root.addView(button("Show him") { CompanionService.instance?.setActive(true); refresh() })
+        root.addView(button("Hide him") { CompanionService.instance?.setActive(false); refresh() })
+        root.addView(button("Drop him in from the top") { CompanionService.instance?.dropIn() })
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#14161C")); addView(root)
@@ -89,26 +84,10 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val o = if (Settings.canDrawOverlays(this)) "✓" else "✗"
-        val u = if (ForegroundWatcher.hasAccess(this)) "✓" else "✗"
-        val r = if (CompanionService.running) "awake" else "asleep"
-        status.text = "Overlay permission $o    Usage access $u    Buddy is $r"
-    }
-
-    private fun startBuddy() {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Allow drawing over other apps first", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        startForegroundService(Intent(this, CompanionService::class.java))
-        status.postDelayed({ refresh() }, 400)
-    }
-
-    private fun stopBuddy() {
-        stopService(Intent(this, CompanionService::class.java))
-        status.postDelayed({ refresh() }, 400)
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.contains("$packageName/") == true
+        val on = if (enabled) "✓ on" else "✗ off"
+        val shown = getSharedPreferences("pal", MODE_PRIVATE).getBoolean("active", true)
+        status.text = "Accessibility service: $on     Buddy: " + if (shown) "visible" else "hidden"
     }
 }
