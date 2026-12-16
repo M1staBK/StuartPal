@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
@@ -50,6 +51,9 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
 
     companion object {
         @Volatile var instance: CompanionService? = null
+        /** For the settings screen: how many things he can currently see to stand on, and whether music is detected. */
+        @Volatile var platCount = 0
+        @Volatile var musicState = "off"
     }
 
     private lateinit var wm: WindowManager
@@ -67,12 +71,20 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private val handler = Handler(Looper.getMainLooper())
     private var scanQueued = false
     private var ticks = 0
+    private var lastGoodScan = 0L
+    private var screenOn = true
+    private var musicOnTicks = 0
+    private var musicOffTicks = 0
+    private var danceNow = false
+    private var forceDanceUntil = 0L
+    private val music by lazy { MusicSense(this) { s -> handler.post { view?.onBeat(s) } } }
     private val prefs get() = getSharedPreferences("pal", MODE_PRIVATE)
 
     private val tick = object : Runnable {
         override fun run() {
             applyBounds(false)
             updateMode()
+            updateMusic()
             ticks++
             if (view != null && (currentPkg == null || currentPkg in homePkgs) && ticks % 2 == 0) scheduleScan()
             handler.postDelayed(this, 700)
@@ -82,8 +94,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> view?.pause()
-                Intent.ACTION_SCREEN_ON -> view?.start()
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; music.stop(); view?.pause() }
+                Intent.ACTION_SCREEN_ON -> { screenOn = true; view?.start() }
             }
         }
     }
@@ -168,6 +180,28 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
 
     fun rebuild() { removeOverlay(); if (prefs.getBoolean("active", true)) createOverlay() }
     fun dropIn() { view?.dropIn() }
+    fun testTaunt() { view?.taunt() }
+    fun testDance() { forceDanceUntil = SystemClock.uptimeMillis() + 15_000L }
+
+    /** Music on => dance. Starts after ~1.5 s of music and stops ~3 s after it ends, so track gaps don't make him flicker. */
+    private fun updateMusic() {
+        val enabled = prefs.getBoolean("dance", true)
+        val forced = SystemClock.uptimeMillis() < forceDanceUntil
+        val playing = forced || (enabled && screenOn && music.isPlaying())
+        if (playing) { musicOnTicks++; musicOffTicks = 0 } else { musicOffTicks++; musicOnTicks = 0 }
+        if (!danceNow && (musicOnTicks >= 2 || forced)) danceNow = true
+        if (danceNow && musicOffTicks >= 4) danceNow = false
+        val listen = danceNow && screenOn && prefs.getBoolean("beatSync", true)
+        music.setListening(listen)
+        val sync = listen && music.synced
+        musicState = when {
+            !danceNow -> "no music"
+            sync -> "music (beat-sync, ${music.bpm.toInt()} bpm)"
+            music.hasPermission -> "music (own tempo - phone didn't give beats)"
+            else -> "music (own tempo - allow microphone for beat-sync)"
+        }
+        view?.setMusic(danceNow, sync, music.bpm)
+    }
     fun recalibrate() { applyBounds(true) }
 
     override fun layout(x: Int, y: Int, size: Int) {
@@ -274,24 +308,29 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     /** Reads icon / widget rectangles from the launcher window only. Nothing is stored. */
     private fun scanLauncher() {
         val v = view ?: return
-        var root: AccessibilityNodeInfo? = null
+        val roots = ArrayList<AccessibilityNodeInfo>()
         try {
             for (w in windows) {
                 val r = w.root ?: continue
-                if (r.packageName?.toString() in homePkgs) { root = r; break }
+                if (r.packageName?.toString() in homePkgs) roots.add(r)
             }
         } catch (_: Exception) {}
-        if (root == null) root = try { rootInActiveWindow?.takeIf { it.packageName?.toString() in homePkgs } } catch (_: Exception) { null }
-        if (root == null) return
+        if (roots.isEmpty()) {
+            try { rootInActiveWindow?.takeIf { it.packageName?.toString() in homePkgs }?.let { roots.add(it) } } catch (_: Exception) {}
+        }
+        if (roots.isEmpty()) return
         val d = resources.displayMetrics.density
-        val found = ArrayList<Cand>()
-        collect(root, found, 0, d, intArrayOf(0))
+        var found = ArrayList<Cand>()
+        for (r in roots) collect(r, found, 0, d, intArrayOf(0), true)
+        if (found.isEmpty()) {            // some launchers report their icons as "not visible": look again without that check
+            for (r in roots) collect(r, found, 0, d, intArrayOf(0), false)
+        }
 
         // 1) whatever sits inside a widget is part of that widget
         val widgets = found.filter { it.widget }
         var list = found.filter { c -> c.widget || widgets.none { w -> w !== c && w.r.contains(c.r) } }
         // 2) a plain box that wraps several smaller ones (a row, a page, the dock) is a container, not a floor:
-        //    drop it and keep the icons inside it. (Before, one big wrapper made every icon in it disappear.)
+        //    drop it and keep the icons inside it.
         val items = list
         list = items.filter { a ->
             if (a.widget) return@filter true
@@ -311,33 +350,43 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         val kept = ArrayList<Cand>()
         for (c in sorted) if (kept.none { it.r.contains(c.r) }) kept.add(c)
 
-        lastPlats = kept.take(120).map { c ->
+        val now = SystemClock.uptimeMillis()
+        // a scan that comes back empty while the launcher is mid-animation must not drop him through the floor
+        if (kept.isEmpty() && lastPlats.isNotEmpty() && now - lastGoodScan < 4000) return
+        if (kept.isNotEmpty()) lastGoodScan = now
+
+        lastPlats = kept.take(150).map { c ->
             val inset = if (c.widget) 4f * d else min(c.r.height() * 0.08f, 10f * d)
             RectF(c.r.left.toFloat(), c.r.top + inset, c.r.right.toFloat(), c.r.bottom.toFloat())
         }
+        platCount = lastPlats.size
         v.setPlatforms(lastPlats)
         debugView?.rects = lastPlats
         debugView?.invalidate()
     }
 
-    private fun collect(n: AccessibilityNodeInfo, out: MutableList<Cand>, depth: Int, d: Float, count: IntArray) {
-        if (depth > 28 || count[0] > 900 || !n.isVisibleToUser) return
+    private fun collect(n: AccessibilityNodeInfo, out: MutableList<Cand>, depth: Int, d: Float, count: IntArray, strict: Boolean) {
+        if (depth > 32 || count[0] > 1800) return
+        if (strict && !n.isVisibleToUser) return
         count[0]++
         val r = Rect()
         n.getBoundsInScreen(r)
+        val onScreen = r.right > 0 && r.left < boundsW && r.bottom > 0 && r.top < boundsH
+        if (!r.isEmpty && !onScreen) return                     // other home-screen pages sit off to the side
         val cls = n.className?.toString() ?: ""
         val labelled = !n.text.isNullOrEmpty() || !n.contentDescription.isNullOrEmpty()
         val widget = cls.contains("WidgetHostView", ignoreCase = true)
-        val interesting = widget || n.isClickable || n.isLongClickable || labelled || cls.contains("BubbleTextView")
-        val minS = 26 * d
+        var interesting = widget || n.isClickable || n.isLongClickable || labelled || cls.contains("BubbleTextView")
+        if (!strict) interesting = interesting || n.isFocusable || cls.contains("Icon", ignoreCase = true) || cls.contains("ImageView")
+        val minS = 22 * d
         val maxH = if (widget) boundsH * 0.62f else boundsH * 0.34f
         val maxW = if (widget) boundsW * 0.99f else boundsW * 0.96f
-        if (interesting && r.width() >= minS && r.height() >= minS &&
-            r.width() <= maxW && r.height() <= maxH && r.bottom > 0 && r.top < boundsH
+        if (interesting && onScreen && r.width() >= minS && r.height() >= minS &&
+            r.width() <= maxW && r.height() <= maxH
         ) out.add(Cand(r, widget))
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
-            collect(c, out, depth + 1, d, count)
+            collect(c, out, depth + 1, d, count, strict)
         }
     }
 
@@ -345,6 +394,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         instance = null
         handler.removeCallbacksAndMessages(null)
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+        music.stop()
         removeOverlay()
         debugView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         debugView = null

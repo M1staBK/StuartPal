@@ -9,7 +9,7 @@ PHI_C = math.degrees(math.asin(-41.8 / (R + TUBE_H)))        # goggle sits sligh
 MOUTH_PHI = -10.0
 MOUTH_Y = HY + (600 - ROW_HY) / S
 LEG_LAT = 40.5
-ARM_LAT = 128.0
+ARM_LAT = 122.0
 HIP_Y = 420.0
 
 tex = build_texture()
@@ -196,8 +196,8 @@ def render_arm():
     x, y = np.meshgrid(j, i)
     y0, y1 = ARM_Y, 404.0
     s = np.clip((y - y0) / (y1 - y0), 0, 1)
-    rad = 26.0 - 8.5 * smoothstep(0.0, 0.85, s) + 1.2 * np.sin(np.pi * np.clip(s * 1.1, 0, 1))   # shoulder flare -> wrist
-    cen = X0 + 7.0 * np.sin(np.pi * np.clip(s, 0, 1) * 0.92)                                      # bows outward
+    rad = 28.5 - 8.0 * smoothstep(0.0, 0.8, s) + 1.5 * np.sin(np.pi * np.clip(s * 1.1, 0, 1))   # fuller shoulder flare -> wrist
+    cen = X0 + 2.0 * np.sin(np.pi * np.clip(s, 0, 1) * 0.92)                                      # hugs the body
     dx = x - cen
     rgb = np.zeros((H, W, 3), np.float32)
     a = np.zeros((H, W), np.float32)
@@ -205,13 +205,13 @@ def render_arm():
     nx = np.clip(dx / rad, -1, 1); nz = np.sqrt(np.clip(1 - nx ** 2, 0, 1))
     sh = shade(nx, 0.0 * nx, nz) * (0.94 + 0.06 * nz)
     rgb = np.where(tube[..., None], SKIN[None, None, :] * sh[..., None], rgb); a = np.where(tube, 1.0, a)
-    r0 = 26.0
+    r0 = 28.5
     d = np.hypot(x - X0, y - y0)
     cap = (y < y0) & (d < r0)
     nxs, nys = (x - X0) / r0, (y - y0) / r0
     nzs = np.sqrt(np.clip(1 - nxs ** 2 - nys ** 2, 0, 1))
     rgb = np.where(cap[..., None], SKIN[None, None, :] * shade(nxs, nys, nzs)[..., None], rgb); a = np.where(cap, 1.0, a)
-    gcx = X0 + 7.0 * math.sin(math.pi * 0.92)
+    gcx = X0 + 2.0 * math.sin(math.pi * 0.92)
     gc = (gcx, 424.0); gr = 22.0
     dg = np.hypot(x - gc[0], (y - gc[1]) * 0.96)
     gm = dg < gr

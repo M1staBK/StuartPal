@@ -9,7 +9,7 @@ object Spec {
     const val IRIS = 41.70f
     const val SHOULDER_Y = 262.0f
     const val HIP_Y = 420.0f
-    const val ARM_LAT = 128.0f
+    const val ARM_LAT = 122.0f
     const val LEG_LAT = 40.5f
     const val AXIS = 162.0f
     const val MOUTH_Y = 228.3f

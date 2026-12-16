@@ -133,6 +133,9 @@ def build_albedo():
     ringm = (((xr - 505.0) / 285.0) ** 2 + ((yr - 248.0) / 262.0) ** 2) < 1.0
     ringm = cv2.GaussianBlur(ringm.astype(np.float32), (0, 0), 6.0)
     w_ph = valid * w_phi * w_top * (1 - np.clip(ringm * 1.6, 0, 1))
+    # the photo has a soft shadow cast by the goggle onto the face (and the face is shaded by the renderer anyway),
+    # so use clean synthesised skin for the whole face above the bib: no baked shadow under the goggle
+    w_ph = w_ph * 0.0          # the denim now comes from the hand-fixed picture (the photo's hip flaps/smudges are gone)
     w_ph = w_ph * (1 - smoothstep(98, 106, Y_G) * (1 - smoothstep(146, 154, Y_G)))     # strap band is synthesised
     # photo only reaches y~412; below that fade to the mirrored extension (BORDER_REFLECT) -> fine
 
@@ -192,6 +195,44 @@ def poly_mask(points, width, shape):
     return m.astype(np.float32) / 255.0
 
 
+FIX = np.array(Image.open('fixed_front.png').convert('RGB')).astype(np.float32) / 255.0
+FIX_CX, FIX_S, FIX_Y0 = 990.5, 3.11, 349.0     # your painted front view: body axis px, px per logical unit, head-top row
+
+
+def fixed_albedo():
+    """Your hand-fixed front view, turned back into flat colour (picture / the lighting the renderer applies at yaw 0)."""
+    p = np.radians(PHI_G)
+    xr = (FIX_CX + FIX_S * r_of_y(Y_G) * np.sin(p)).astype(np.float32)      # r(y): the body narrows at the bottom dome
+    yr = (FIX_Y0 + (Y_G - Y_TOP) * FIX_S).astype(np.float32)
+    img = cv2.remap(FIX, xr, yr, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    sp, cp = np.sin(p), np.cos(p)
+    nx, ny, nz = surf_normal(sp, cp, Y_G)
+    sh = np.maximum(shade(nx, ny, nz), 0.45) * (0.80 + 0.20 * np.power(np.maximum(cp, 0), 0.6))
+    return np.clip(img / sh[..., None], 0, 1.4), img
+
+
+def hip_line(ap):
+    """Top edge of the hip denim: leaves the bib edge at y~339 and flares down to ~362 at the rim (as in the fixed picture)."""
+    return 339.0 + 23.0 * smoothstep(46, 90, ap)
+
+
+def fixed_weight(img):
+    ap = np.abs(PHI_G)
+    ap = np.where(ap > 180, 360 - ap, ap)
+    below_neck = smoothstep(266, 284, Y_G)
+    not_bottom = 1 - smoothstep(444, 451, Y_G)
+    strap = smoothstep(77, 71, ap) * smoothstep(36, 42, ap) * smoothstep(232, 242, Y_G) * (1 - smoothstep(280 - 16 * smoothstep(46, 62, ap) + 16, 296 - 16 * smoothstep(46, 62, ap) + 16, Y_G))   # straps run right out to the rim
+    bib = smoothstep(48, 43, ap)                                                  # bib and belly (stops at the bib edge: your edit has a smudge beside it)
+    he = hip_line(ap)
+    hips = smoothstep(80, 74, ap) * smoothstep(he + 6, he + 16, Y_G)              # smooth denim hips (below the smudge)
+    # straps: only where the picture really is denim (plus its stitching), so no patch of painted skin comes along
+    den = ((img[..., 2] > 0.8 * img[..., 0]) | (img[..., 0] - img[..., 2] < 0.12)).astype(np.float32)
+    den = cv2.dilate(den, np.ones((9, 9), np.uint8))
+    strap = strap * cv2.GaussianBlur(den, (0, 0), 2.0)
+    w = np.maximum(np.maximum(strap, bib * below_neck), hips) * not_bottom
+    return cv2.GaussianBlur(w.astype(np.float32), (0, 0), 1.5)
+
+
 def build_texture():
     A = build_albedo()
     skin, denim, strap = A['skin'], A['denim'], A['strap']
@@ -203,7 +244,8 @@ def build_texture():
 
     # ---- denim region masks ----
     ph = PHI_G
-    side_panel = (Y_G >= 352).astype(np.float32)                       # waistband / hip panels all the way round
+    apf = np.abs(PHI_G)
+    side_panel = (Y_G >= hip_line(apf)).astype(np.float32)             # hip panels all the way round, flaring out from the bib
     bib_front = ((np.abs(ph + 2) < 47) & (Y_G >= 293)).astype(np.float32)
     back_panel = ((np.abs(np.abs(ph) - 180 + 2) < 47) & (Y_G >= 270)).astype(np.float32)
     # back panel wraps around +-180 -> handle via angular distance
@@ -229,26 +271,6 @@ def build_texture():
     stitch = np.maximum(stitched_edges(den_mask > 0.5), stitched_edges(strap_mask > 0.5, 4, 8, 1.1))
     tex = tex * (1 - 0.55 * stitch[..., None]) + np.array([0.86, 0.60, 0.30], np.float32) * (0.55 * stitch[..., None])
 
-    # side hip patch pockets (rounded bottom corners, stitched)
-    for sgn in (-1, 1):
-        c = sgn * 78.0
-        pw, ph_, rad = 22.0, 46.0, 9.0             # half width (deg), height (logical), corner radius (logical)
-        dxp = (np.abs(PHI_G - c) - pw) * 2.02      # degrees -> logical px at the equator
-        dyp = (Y_G - (352 + ph_ / 2)) / 1.0
-        qx = np.maximum(dxp + 0.0, -1e9)
-        # signed distance of a rounded box centred at (c, 352+ph/2), half sizes (pw*2.02, ph/2)
-        bx, by = pw * 2.02, ph_ / 2
-        qx = np.abs((PHI_G - c) * 2.02) - (bx - rad)
-        qy = np.abs(dyp) - (by - rad)
-        sd = np.sqrt(np.maximum(qx, 0) ** 2 + np.maximum(qy, 0) ** 2) + np.minimum(np.maximum(qx, qy), 0) - rad
-        inside = (sd < 0) & (Y_G > 352)
-        dark = np.clip(1 - np.abs(sd + 0.8) / 0.9, 0, 1) * (Y_G > 353)            # outline shadow
-        stitch_p = np.clip(1 - np.abs(sd + 4.0) / 0.7, 0, 1) * (Y_G > 356)
-        dash = (((PHI_G * 2.02 + Y_G) // 5) % 2 == 0)
-        tex = tex * (1 - 0.35 * dark[..., None])
-        tex = tex * (1 - 0.6 * (stitch_p * dash)[..., None]) + np.array([0.86, 0.60, 0.30], np.float32) * (0.6 * (stitch_p * dash)[..., None])
-        tex = tex * (1 + 0.06 * inside[..., None])
-
     # ---- goggle strap around the head ----
     sy0, sy1 = 112.0, 141.0
     band = smoothstep(sy0 - 1.0, sy0 + 1.0, Y_G) * (1 - smoothstep(sy1 - 1.0, sy1 + 1.0, Y_G))
@@ -260,6 +282,10 @@ def build_texture():
     # ---- blend the real photo in the front hemisphere ----
     wph = A['w_ph'][..., None]
     tex = tex * (1 - wph) + A['a_ph'] * wph
+    # ---- your hand-fixed denim / straps / shoulders on top ----
+    fa, fimg = fixed_albedo()
+    wf = fixed_weight(fimg)[..., None]
+    tex = tex * (1 - wf) + fa * wf
     return np.clip(tex, 0, 1.3)
 
 

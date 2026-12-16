@@ -1,7 +1,9 @@
 package com.stuartpal
 
 import android.app.Activity
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.provider.Settings
@@ -52,6 +54,17 @@ class MainActivity : Activity() {
 
         root.addView(sw("Home screen: gravity, walking, climbing icons", "homePhysics", true))
         root.addView(sw("Gravity in every app too (otherwise he stays where you put him)", "roamAll", false))
+        root.addView(sw("Dance when music is playing", "dance", true))
+        root.addView(sw("Dance to the beat (needs microphone permission, nothing is recorded)", "beatSync", true).apply {
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean("beatSync", on).apply()
+                if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+                }
+            }
+        })
+        root.addView(button("Test: make him dance for 15 s") { CompanionService.instance?.testDance() })
+        root.addView(button("Test: make him stick his tongue out") { CompanionService.instance?.testTaunt() })
 
         val sizeLabel = label("", 14f, Color.WHITE)
         val cur = prefs.getInt("size", 64)
@@ -90,6 +103,11 @@ class MainActivity : Activity() {
         })
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refresh()
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
@@ -100,6 +118,9 @@ class MainActivity : Activity() {
             ?.contains("$packageName/") == true
         val on = if (enabled) "✓ on" else "✗ off"
         val shown = getSharedPreferences("pal", MODE_PRIVATE).getBoolean("active", true)
-        status.text = "Accessibility service: $on     Buddy: " + if (shown) "visible" else "hidden"
+        val svc = CompanionService.instance
+        val things = if (svc != null) "\nHe can see ${CompanionService.platCount} icons/widgets to stand on (go to the home screen to update)" +
+            "\nMusic: ${CompanionService.musicState}" else ""
+        status.text = "Accessibility service: $on     Buddy: " + (if (shown) "visible" else "hidden") + things
     }
 }
