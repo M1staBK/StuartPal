@@ -24,6 +24,8 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlin.math.max
+import kotlin.math.min
 
 /** Debug overlay: outlines everything he thinks he can stand on (red) and the camera hole (blue). */
 private class DebugView(ctx: Context) : View(ctx) {
@@ -266,6 +268,9 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         handler.postDelayed({ scanQueued = false; scanLauncher() }, 250)
     }
 
+    /** A thing he can stand on: an icon, a folder or a whole widget (a widget is one solid block). */
+    private class Cand(val r: Rect, val widget: Boolean)
+
     /** Reads icon / widget rectangles from the launcher window only. Nothing is stored. */
     private fun scanLauncher() {
         val v = view ?: return
@@ -279,32 +284,57 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         if (root == null) root = try { rootInActiveWindow?.takeIf { it.packageName?.toString() in homePkgs } } catch (_: Exception) { null }
         if (root == null) return
         val d = resources.displayMetrics.density
-        val out = ArrayList<Rect>()
-        collect(root, out, 0, d, intArrayOf(0))
-        out.sortByDescending { it.width().toLong() * it.height() }
-        val kept = ArrayList<Rect>()
-        for (r in out) if (kept.none { it.contains(r) }) kept.add(r)
-        lastPlats = kept.take(120).map {
-            RectF(it.left.toFloat(), it.top + it.height() * 0.08f, it.right.toFloat(), it.bottom.toFloat())
+        val found = ArrayList<Cand>()
+        collect(root, found, 0, d, intArrayOf(0))
+
+        // 1) whatever sits inside a widget is part of that widget
+        val widgets = found.filter { it.widget }
+        var list = found.filter { c -> c.widget || widgets.none { w -> w !== c && w.r.contains(c.r) } }
+        // 2) a plain box that wraps several smaller ones (a row, a page, the dock) is a container, not a floor:
+        //    drop it and keep the icons inside it. (Before, one big wrapper made every icon in it disappear.)
+        val items = list
+        list = items.filter { a ->
+            if (a.widget) return@filter true
+            var n = 0
+            var maxW = 0
+            var maxH = 0
+            for (b in items) {
+                if (b === a || !a.r.contains(b.r)) continue
+                n++
+                maxW = max(maxW, b.r.width())
+                maxH = max(maxH, b.r.height())
+            }
+            !(n >= 2 && (a.r.width() > 1.6f * maxW || a.r.height() > 1.6f * maxH))
+        }
+        // 3) boxes that only wrap one other box: keep the outer one
+        val sorted = list.sortedByDescending { it.r.width().toLong() * it.r.height() }
+        val kept = ArrayList<Cand>()
+        for (c in sorted) if (kept.none { it.r.contains(c.r) }) kept.add(c)
+
+        lastPlats = kept.take(120).map { c ->
+            val inset = if (c.widget) 4f * d else min(c.r.height() * 0.08f, 10f * d)
+            RectF(c.r.left.toFloat(), c.r.top + inset, c.r.right.toFloat(), c.r.bottom.toFloat())
         }
         v.setPlatforms(lastPlats)
         debugView?.rects = lastPlats
         debugView?.invalidate()
     }
 
-    private fun collect(n: AccessibilityNodeInfo, out: MutableList<Rect>, depth: Int, d: Float, count: IntArray) {
+    private fun collect(n: AccessibilityNodeInfo, out: MutableList<Cand>, depth: Int, d: Float, count: IntArray) {
         if (depth > 28 || count[0] > 900 || !n.isVisibleToUser) return
         count[0]++
         val r = Rect()
         n.getBoundsInScreen(r)
         val cls = n.className?.toString() ?: ""
         val labelled = !n.text.isNullOrEmpty() || !n.contentDescription.isNullOrEmpty()
-        val interesting = n.isClickable || n.isLongClickable || labelled ||
-            cls.endsWith("AppWidgetHostView") || cls.contains("BubbleTextView")
+        val widget = cls.contains("WidgetHostView", ignoreCase = true)
+        val interesting = widget || n.isClickable || n.isLongClickable || labelled || cls.contains("BubbleTextView")
         val minS = 26 * d
+        val maxH = if (widget) boundsH * 0.62f else boundsH * 0.34f
+        val maxW = if (widget) boundsW * 0.99f else boundsW * 0.96f
         if (interesting && r.width() >= minS && r.height() >= minS &&
-            r.width() <= boundsW * 0.96f && r.height() <= boundsH * 0.34f && r.bottom > 0 && r.top < boundsH
-        ) out.add(r)
+            r.width() <= maxW && r.height() <= maxH && r.bottom > 0 && r.top < boundsH
+        ) out.add(Cand(r, widget))
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
             collect(c, out, depth + 1, d, count)

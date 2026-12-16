@@ -23,6 +23,7 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -97,6 +98,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var physics = true
     private var touchThrough = false
     private var onCamera = false
+    /** True when he must not move by himself: inside an app, or sitting on the camera. */
+    private val pinned: Boolean get() = !physics || onCamera
 
     // ---- simulation state -------------------------------------------------------------------------------
     private var cx = 0f
@@ -144,6 +147,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var snapX1 = 0f
     private var snapY1 = 0f
     private var snapT = 0f
+    private var snapPlat: RectF? = null     // set when the hop ends on an icon / widget instead of the camera
 
     // touch
     private var touch = T.NONE
@@ -203,7 +207,31 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val handler = Handler(Looper.getMainLooper())
 
     // ---- bitmaps -----------------------------------------------------------------------------------------------
-    private fun bmp(name: String): Bitmap = ctx.assets.open(name).use { BitmapFactory.decodeStream(it) }
+    private fun bmp(name: String): Bitmap =
+        prescale(ctx.assets.open(name).use { BitmapFactory.decodeStream(it) })
+
+    /**
+     * The sprites ship at 2x. Drawing a big bitmap much smaller than it is makes Android skip pixels (shimmer and
+     * jagged edges), so shrink it once, in halving steps, to just above the size it is really drawn at.
+     */
+    private fun prescale(src: Bitmap): Bitmap {
+        val want = max(8, (Spec.FW * k * 1.15f).roundToInt())
+        if (want >= src.width) return src
+        var cur = src
+        while (cur.width / 2 >= want) {
+            val n = Bitmap.createScaledBitmap(cur, cur.width / 2, cur.height / 2, true)
+            if (cur !== src) cur.recycle()
+            cur = n
+        }
+        if (cur.width > want * 1.02f) {
+            val h = max(8, (cur.height * want.toFloat() / cur.width).roundToInt())
+            val n = Bitmap.createScaledBitmap(cur, want, h, true)
+            if (cur !== src) cur.recycle()
+            cur = n
+        }
+        if (cur !== src) src.recycle()
+        return cur
+    }
     private val bBody = Array(Spec.FRAMES) { bmp("body_$it.png") }
     private val bShoe = Array(Spec.FRAMES) { bmp("shoe_$it.png") }
     private val bLeg = bmp("legbody.png")
@@ -261,7 +289,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
             idleT = 0f
         } else {                                // back on the home screen: gravity returns, gently
-            if (state == S.PERCH || state == S.SLEEP || state == S.WAVE || state == S.LOOK) {
+            if (!onCamera && (state == S.PERCH || state == S.SLEEP || state == S.WAVE || state == S.LOOK)) {
                 softLand = true; av = 0f; setState(S.FLY)
             }
         }
@@ -318,7 +346,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             state == S.DRAGGED -> dragStep(dt)
             state == S.SNAP -> snapStep(dt)
             state == S.CLIMB -> climbStep(dt)
-            !physics -> pinnedStep(dt)
+            pinned -> pinnedStep(dt)
             else -> freeStep(dt)
         }
         brain(dt)
@@ -335,6 +363,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         angle += av * dt
         cx = cx.coerceIn(halfW, max(halfW, screenW - halfW))
         cy = cy.coerceIn(halfH * 0.6f, max(halfH, screenH - halfH * 0.6f))
+        if (onCamera) {                                          // sitting on the camera: nothing can push him off
+            val tgt = camTarget()
+            if (tgt != null) { cx = tgt.first; cy = tgt.second } else onCamera = false
+        }
     }
 
     private fun freeStep(dt: Float) {
@@ -560,15 +592,32 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private fun release() {
         squash = -0.12f
+        val tgt = camTarget()
+        val slow = hypot(fvx, fvy) < 1400f * d
         if (!physics) {                          // inside an app: he stays right where you let go
             vx = 0f; vy = 0f
             av = (-thv * 0.6f).coerceIn(-8f, 8f)
-            val tgt = camTarget()
             if (tgt != null && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 3.5f) {
                 startSnap(tgt.first, tgt.second)
             } else {
                 setState(S.PERCH)
             }
+            return
+        }
+        // home screen: put him on the camera if he was let go near it (and he stays there) ...
+        if (tgt != null && slow && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 2.6f) {
+            vx = 0f; vy = 0f
+            startSnap(tgt.first, tgt.second)
+            return
+        }
+        // ... or hop him onto the icon / widget he was put on (otherwise he would fall straight through it)
+        val p = if (slow) dropTarget() else null
+        if (p != null) {
+            val lo = p.left + halfW * 0.5f
+            val hi = p.right - halfW * 0.5f
+            val tx = if (hi > lo) fingerX.coerceIn(lo, hi) else (p.left + p.right) / 2f
+            vx = 0f; vy = 0f
+            startSnap(tx, p.top - halfH, p)
             return
         }
         vx = (fvx + pendL * thv * cos(th)).coerceIn(-3500f * d, 3500f * d)
@@ -577,10 +626,29 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         setState(S.FLY)
     }
 
+    /** The icon / widget he was dropped onto: the smallest one under the finger whose top edge his feet have already passed. */
+    private fun dropTarget(): RectF? {
+        val foot = cy + contactOffset()
+        var best: RectF? = null
+        for (p in plats) {
+            if (fingerX < p.left - halfW * 0.3f || fingerX > p.right + halfW * 0.3f) continue
+            if (fingerY > p.bottom) continue                           // finger is below it
+            if (foot <= p.top + 6f * d) continue                       // his feet are still above it: normal falling lands him
+            if (p.top < fingerY - 3f * bodyH) continue                 // far too high to hop
+            if (best == null || p.width() * p.height() < best.width() * best.height()) best = p
+        }
+        return best
+    }
+
     private fun knock() {                       // a tap: he gets bonked and tumbles over
         idleT = 0f
         if (state == S.SLEEP) { setState(S.WAKE); return }
         annoy += 1f
+        if (onCamera) {
+            squash = -0.14f; bumpT = 0.4f
+            setState(S.WAVE); actionDur = 1.2f
+            return
+        }
         if (!physics) {
             bigFall = false
             fallSide = if (Random.nextBoolean()) 1 else -1
@@ -604,11 +672,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val c = camera ?: return null
         if (c.top < bodyH * 0.8f) return null           // portrait: no room above the hole
         val tx = ((c.left + c.right) / 2f).coerceIn(halfW, max(halfW, screenW - halfW))
-        return Pair(tx, c.top - bodyH * 0.27f)
+        return Pair(tx, c.top - halfH)          // his feet line (the seat is lowered by SEAT_DROP when sitting)
     }
 
-    private fun startSnap(tx: Float, ty: Float) {
+    private fun startSnap(tx: Float, ty: Float, plat: RectF? = null) {
         snapX0 = cx; snapY0 = cy; snapX1 = tx; snapY1 = ty; snapT = 0f
+        snapPlat = plat
         setState(S.SNAP)
     }
 
@@ -622,9 +691,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         vx = 0f; vy = 0f
         if (u >= 1f) {
             cx = snapX1; cy = snapY1; angle = 0f; av = 0f
-            onCamera = true
             squash = -0.12f
-            setState(if (physics) S.IDLE else S.PERCH)
+            val sp = snapPlat
+            snapPlat = null
+            if (sp != null) {                    // standing on an icon / widget
+                onCamera = false
+                standPlat = sp; grounded = true
+                setState(S.IDLE)
+            } else {                             // sitting on the camera: he stays put until you pick him up
+                onCamera = true
+                idleT = 0f
+                setState(S.PERCH)
+            }
         }
     }
 
@@ -674,16 +752,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             S.DRAGGED, S.FLY, S.SNAP, S.CLIMB -> return
             S.FALLEN -> { if (stateT > fallDur) setState(S.GETUP); return }
             S.GETUP -> {
-                if (stateT > 0.8f) setState(if (!physics) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
+                if (stateT > 0.8f) setState(if (pinned) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
                 return
             }
             S.WAKE -> {
-                if (stateT > 1.6f) setState(if (!physics) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
+                if (stateT > 1.6f) setState(if (pinned) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
                 return
             }
             else -> {}
         }
-        if (!physics) pinnedBrain(dt) else physicsBrain(dt)
+        if (pinned) pinnedBrain(dt) else physicsBrain(dt)
     }
 
     private fun pinnedBrain(dt: Float) {
@@ -820,9 +898,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val psi = rad(abs(yaw))
         val side = sin(psi)
 
-        val perch = state == S.PERCH || (!physics && state == S.SLEEP) ||
+        val perch = state == S.PERCH || (pinned && state == S.SLEEP) ||
             ((state == S.SIT || state == S.SLEEP) && standPlat != null)
-        val floorSit = physics && (state == S.SIT || state == S.SLEEP) && standPlat == null
+        val floorSit = physics && !onCamera && (state == S.SIT || state == S.SLEEP) && standPlat == null
         var tShift = 0f
         var tSit = 0f
         var tRock = 0f
@@ -850,7 +928,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pose(armA, 120f, 1f, 0.3f, dt); pose(armB, 120f, 1f, 0.3f, dt)
                 pose(legA, 18f, 1f, 0.2f, dt); pose(legB, 18f, 1f, 0.2f, dt)
             }
-            state == S.FLY || (!grounded && physics) -> {
+            state == S.FLY || (!grounded && physics && !pinned) -> {
                 pose(armA, 105f + sin(t * 12f) * 20f, 1f, 0.3f, dt); pose(armB, 105f + sin(t * 12f + 1f) * 20f, 1f, 0.3f, dt)
                 pose(legA, 24f + sin(t * 10f) * 8f, 0.7f, 0.7f, dt); pose(legB, 24f + sin(t * 10f + 1.3f) * 8f, 0.7f, 0.7f, dt)
                 tLA = 4f; tLB = 4f
@@ -878,7 +956,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pose(legA, sin(t * f) * a + 4f, 0.5f, 0.85f, dt); pose(legB, sin(t * f + PI_F * 0.9f) * a + 4f, 0.5f, 0.85f, dt)
                 pose(armA, 8f, 1f, 0f, dt); pose(armB, 8f, 1f, 0f, dt)
                 if (state == S.SLEEP) { pose(armA, 3f, 1f, 0f, dt); pose(armB, 3f, 1f, 0f, dt) }
-                if (standPlat != null && physics) tShift = Spec.SEAT_DROP
+                if ((standPlat != null && physics) || onCamera) tShift = Spec.SEAT_DROP
             }
             floorSit -> {
                 tSit = 1f
@@ -964,7 +1042,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun desiredWin(): Int = when {
-        physics -> winFull
+        physics && !onCamera -> winFull
         state == S.DRAGGED || state == S.SNAP || state == S.FALLEN || state == S.GETUP -> winDrag
         else -> winPin
     }
@@ -995,7 +1073,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val ey = (ry - cy) / (halfH * 1.15f)
                 if (ex * ex + ey * ey <= 1f) {
                     touch = T.PENDING
-                } else if (physics) {
+                } else if (physics && !onCamera) {
                     touch = T.FOLLOW                 // inside the ring: he runs to your finger
                     followActive = true
                     goal = null
@@ -1116,7 +1194,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.save()
         c.translate(0f, -bob)
         c.rotate(rock, Spec.AXIS, Spec.HIP_Y)
+        val nearFront = ay >= 22f
         drawArm(c, armB, +Spec.ARM_LAT * cs, psi)                 // far arm, behind the body
+        if (!nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi) // facing you: both arms hang behind the body (joined at the shoulder)
         drawEye(c, i0, fr, mirror, ay)
         c.drawBitmap(bBody[i0], null, full, bp)
         if (fr > 0.02f) {
@@ -1125,7 +1205,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             bp.alpha = 255
         }
         drawMouth(c, i0, fr)
-        drawArm(c, armA, -Spec.ARM_LAT * cs, psi)                 // near arm, in front
+        if (nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi)  // turned: the near arm is in front
         c.restore()
         c.restore()
         drawFx(c, m)
@@ -1135,6 +1215,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.save()
         c.translate(dx, 0f)
         c.rotate(l.rot(psi), Spec.AXIS, Spec.SHOULDER_Y)
+        if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)          // one arm sprite, mirrored for the other side
         c.drawBitmap(bArm, null, full, bp)
         c.restore()
     }
