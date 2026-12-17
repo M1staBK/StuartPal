@@ -54,8 +54,14 @@ class MainActivity : Activity() {
 
         root.addView(sw("Home screen: gravity, walking, climbing icons", "homePhysics", true))
         root.addView(sw("Gravity in every app too (otherwise he stays where you put him)", "roamAll", false))
-        root.addView(sw("Dance when music is playing", "dance", true))
-        root.addView(sw("Dance to the beat (needs microphone permission, nothing is recorded)", "beatSync", true).apply {
+        if (prefs.getBoolean("beatSync", true) && !prefs.getBoolean("askedMic", false) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            prefs.edit().putBoolean("askedMic", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+        }
+        root.addView(sw("Dance when music is playing (he works out what is music: not podcasts, calls or talking videos)", "dance", true))
+        root.addView(sw("Smart dance AI + dance to the beat (needs microphone permission, nothing is recorded)", "beatSync", true).apply {
             setOnCheckedChangeListener { _, on ->
                 prefs.edit().putBoolean("beatSync", on).apply()
                 if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

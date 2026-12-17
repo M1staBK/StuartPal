@@ -73,8 +73,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private var ticks = 0
     private var lastGoodScan = 0L
     private var screenOn = true
-    private var musicOnTicks = 0
-    private var musicOffTicks = 0
+    private val brain = DanceBrain()
     private var danceNow = false
     private var forceDanceUntil = 0L
     private val music by lazy { MusicSense(this) { s -> handler.post { view?.onBeat(s) } } }
@@ -186,21 +185,25 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     /** Music on => dance. Starts after ~1.5 s of music and stops ~3 s after it ends, so track gaps don't make him flicker. */
     private fun updateMusic() {
         val enabled = prefs.getBoolean("dance", true)
+        val smart = prefs.getBoolean("beatSync", true)
         val forced = SystemClock.uptimeMillis() < forceDanceUntil
-        val playing = forced || (enabled && screenOn && music.isPlaying())
-        if (playing) { musicOnTicks++; musicOffTicks = 0 } else { musicOffTicks++; musicOnTicks = 0 }
-        if (!danceNow && (musicOnTicks >= 2 || forced)) danceNow = true
-        if (danceNow && musicOffTicks >= 4) danceNow = false
-        val listen = danceNow && screenOn && prefs.getBoolean("beatSync", true)
-        music.setListening(listen)
-        val sync = listen && music.synced
+        val playing = enabled && screenOn && music.isPlaying()
+        // the sound is analysed whenever something plays (that is how he tells music from talking), not only while he dances
+        music.setListening(screenOn && smart && (playing || forced))
+        val kind = if (playing) music.playbackKind() else MusicSense.Kind.NONE
+        val feat = if (playing && smart) music.features() else null
+        danceNow = brain.update(playing, kind, feat, currentPkg, forced)
+        val sync = danceNow && smart && music.synced
+        val pct = (brain.probability * 100f).toInt()
         musicState = when {
-            !danceNow -> "no music"
-            sync -> "music (beat-sync, ${music.bpm.toInt()} bpm)"
-            music.hasPermission -> "music (own tempo - phone didn't give beats)"
-            else -> "music (own tempo - allow microphone for beat-sync)"
+            forced -> "test dance"
+            !playing -> "no music"
+            danceNow && sync -> "dancing: $pct% sure it's music, beat-sync ${music.bpm.toInt()} bpm"
+            danceNow -> "dancing: $pct% sure it's music" + if (music.hasPermission) "" else " (allow microphone for smarter detection)"
+            else -> "playing but not dancing: ${brain.reason} ($pct%)"
         }
-        view?.setMusic(danceNow, sync, music.bpm)
+        val tempo = if (sync) music.bpm else if (brain.tempo > 0f) brain.tempo else music.bpm
+        view?.setMusic(danceNow, sync, tempo, brain.energy)
     }
     fun recalibrate() { applyBounds(true) }
 
@@ -303,7 +306,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     }
 
     /** A thing he can stand on: an icon, a folder or a whole widget (a widget is one solid block). */
-    private class Cand(val r: Rect, val widget: Boolean)
+    private class Cand(val r: Rect, val widget: Boolean, val named: Boolean)
 
     /** Reads icon / widget rectangles from the launcher window only. Nothing is stored. */
     private fun scanLauncher() {
@@ -355,14 +358,38 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         if (kept.isEmpty() && lastPlats.isNotEmpty() && now - lastGoodScan < 4000) return
         if (kept.isNotEmpty()) lastGoodScan = now
 
-        lastPlats = kept.take(150).map { c ->
-            val inset = if (c.widget) 4f * d else min(c.r.height() * 0.08f, 10f * d)
-            RectF(c.r.left.toFloat(), c.r.top + inset, c.r.right.toFloat(), c.r.bottom.toFloat())
-        }
+        lastPlats = kept.take(150).map { c -> platformFor(c, d) }
         platCount = lastPlats.size
         v.setPlatforms(lastPlats)
         debugView?.rects = lastPlats
         debugView?.invalidate()
+    }
+
+    /**
+     * The launcher reports a whole grid cell for an icon (icon + app name + padding) and the whole host view for a widget.
+     * He should stand on and climb what you SEE: the icon itself, the widget itself.
+     */
+    private fun platformFor(c: Cand, d: Float): RectF {
+        val r = c.r
+        val w = r.width().toFloat()
+        val h = r.height().toFloat()
+        if (c.widget) {
+            val inset = 7f * d                                  // widgets are drawn a little inside their host view
+            val box = RectF(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset)
+            return if (box.width() > 24f * d && box.height() > 24f * d) box else RectF(r)
+        }
+        val minS = 28f * d
+        val cx = (r.left + r.right) / 2f
+        if (c.named && h > w * 1.08f) {
+            // icon on top, its name underneath: the icon is the square at the top of the cell
+            val s = min(max(minS, min(w * 0.62f, h * 0.56f)), max(w, h))
+            val top = r.top + min(h * 0.08f, 10f * d)
+            return RectF(cx - s / 2f, top, cx + s / 2f, top + s)
+        }
+        // no name under it (dock, folders...): the box is about the icon itself
+        val s = min(max(minS, min(w, h) * 0.84f), max(w, h))
+        val cy = (r.top + r.bottom) / 2f
+        return RectF(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f)
     }
 
     private fun collect(n: AccessibilityNodeInfo, out: MutableList<Cand>, depth: Int, d: Float, count: IntArray, strict: Boolean) {
@@ -383,7 +410,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         val maxW = if (widget) boundsW * 0.99f else boundsW * 0.96f
         if (interesting && onScreen && r.width() >= minS && r.height() >= minS &&
             r.width() <= maxW && r.height() <= maxH
-        ) out.add(Cand(r, widget))
+        ) out.add(Cand(r, widget, !n.text.isNullOrEmpty()))
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
             collect(c, out, depth + 1, d, count, strict)

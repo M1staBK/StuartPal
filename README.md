@@ -22,3 +22,20 @@ Sprite pieces live in app/src/main/assets (generated from your picture).
 
 Rebuilding the art: `tools/sprite_builder` (python3 + numpy/opencv/scipy): `python3 sprites.py ../../app/src/main/assets`,
 then paste the printed numbers into Spec.kt (spec.json is written next to the sprites).
+
+## What changed in this version
+
+- **No more see-through goggles / belly**: every turn-around sprite now has an opaque "underlay" (`under_N.png`) that fills
+  all enclosed holes, so nothing behind him can show through, whatever angle he is at.
+- **No more glitching frames**: 19 turn-around sprites (every 5 degrees) picked by nearest, instead of crossfading two
+  sprites (which drew double goggle rings). The overlay window keeps one size while he moves, is placed with sub-pixel
+  accuracy, and a frame drawn during a window resize is skipped. Sprites load on a background thread.
+- **Arms have elbows** (`Limb.b`, `drawArm`). New moves: nyah-nyah taunt with hands by the ears, wave with a bending
+  forearm, six dance styles (pump, disco point, twist, sway, jump, cha-cha) chosen by tempo, scaled by how lively the music is.
+- **Climbing**: he turns side-on to the icon, reaches hand over hand, steps with his feet, leans in, and pushes himself over the top.
+- **Dance AI** (`DanceBrain`, `MusicSense.features/playbackKind`): combines what Android says is playing (music / speech /
+  video / game / system), the app in front, and (with the microphone permission) the sound itself - beat regularity, bass,
+  treble, pauses, loudness jumps. Ignores podcasts, calls and talking videos. Live score is on the settings screen.
+  The weights were tuned on synthetic audio; adjust `DanceBrain.audioLogit` if it is too eager or too shy on your music.
+- **Icon / widget boxes** match the visible icon / widget (`CompanionService.platformFor`). Turn on the red-box debug view to check.
+- `tools/sprite_builder/pose_preview.py` + `poses.py` render poses on a desktop to check them without building the app.

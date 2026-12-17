@@ -41,18 +41,30 @@ private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t.coerceIn(0f, 1f
 private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 private fun rad(d: Float) = d * PI_F / 180f
 
+private fun wrapDeg(a: Float): Float {
+    var x = a
+    while (x > 180f) x -= 360f
+    while (x < -180f) x += 360f
+    return x
+}
+
 /** One arm or leg. side = -1: the one on the picture's left, +1: picture's right. */
 private class Limb(val side: Float) {
     var e = 5f      // how far it is lifted away from hanging straight down (degrees)
     var cl = 1f     // how much of that lift goes sideways ...
     var cf = 0f     // ... and how much forwards (turned into screen angle using the yaw)
-    fun set(te: Float, tcl: Float, tcf: Float, k: Float) { e = lerp(e, te, k); cl = lerp(cl, tcl, k); cf = lerp(cf, tcf, k) }
-    fun rot(psi: Float): Float {
-        val er = rad(e)
+    var b = 0f      // elbow bend (arms only): extra lift of the forearm on top of [e], in the same plane
+    fun set(te: Float, tcl: Float, tcf: Float, k: Float, tb: Float = 0f) {
+        e = lerp(e, te, k); cl = lerp(cl, tcl, k); cf = lerp(cf, tcf, k); b = lerp(b, tb, k)
+    }
+    fun rot(psi: Float, extra: Float = 0f): Float {
+        val er = rad(e + extra)
         val x = sin(er) * (side * cl * cos(psi) + cf * sin(psi))
         val y = cos(er)
         return atan2(-x, y) * 180f / PI_F
     }
+    /** How far the forearm is turned against the upper arm on screen (degrees). */
+    fun bendScreen(psi: Float): Float = wrapDeg(rot(psi, b) - rot(psi))
 }
 
 /**
@@ -82,8 +94,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val k = bodyH / Spec.FH
     private val G = 2600f * d
     private val winFull = (bodyH + ring * 2).toInt()
-    private val winPin = (bodyH * 1.2f).toInt()
-    private val winDrag = (bodyH * 1.5f).toInt()
+    // One window size outside the physics mode, so the window never has to change size while he is moving
+    // (a resize lands a frame late and used to flash a mis-placed or clipped sprite).
+    private val winSmall = (bodyH * 1.5f).toInt()
 
     // ---- world -----------------------------------------------------------------------------------------
     private var screenW = 1080
@@ -207,8 +220,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var beatPulse = 0f
     private var beatClock = 0f
     private var danceHold = 0f          // after a poke or a pick-up he stops dancing for a moment
+    private var danceEnergy = 0.6f      // 0..1 how lively the music is (from the dance AI): scales how big the moves are
+    private var danceAmp = 0.8f
+    private val poolSlow = intArrayOf(4, 1, 5, 2)          // sway, disco, cha-cha, twist
+    private val poolMid = intArrayOf(0, 1, 2, 5, 4)        // pump, disco, twist, cha-cha, sway
+    private val poolFast = intArrayOf(0, 3, 0, 3, 2, 1)    // pump, jump, pump, jump, twist, disco
     private val danceOk = setOf(S.IDLE, S.WALK, S.RUN, S.WAVE, S.LOOK, S.SIT, S.PERCH, S.SLEEP, S.DANCE)
 
+    private var sizeSkip = 0
+    private var subX = 0f
+    private var subY = 0f
     private var lastX = Int.MIN_VALUE
     private var lastY = Int.MIN_VALUE
     private var lastSide = 0
@@ -242,11 +263,35 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (cur !== src) src.recycle()
         return cur
     }
-    private val bBody = Array(Spec.FRAMES) { bmp("body_$it.png") }
-    private val bShoe = Array(Spec.FRAMES) { bmp("shoe_$it.png") }
-    private val bLeg = bmp("legbody.png")
-    private val bArm = bmp("arm.png")
-    private val bIris = bmp("iris.png")
+    // Loaded on a background thread (there are 19 turn-around frames now); he simply isn't drawn for the first moment.
+    private val bBody = arrayOfNulls<Bitmap>(Spec.FRAMES)
+    private val bUnder = arrayOfNulls<Bitmap>(Spec.FRAMES)    // opaque filler under the body: nothing can shine through him
+    private val bShoe = arrayOfNulls<Bitmap>(Spec.FRAMES)
+    @Volatile private var bLeg: Bitmap? = null
+    @Volatile private var bArm: Bitmap? = null
+    @Volatile private var bIris: Bitmap? = null
+    @Volatile private var ready = false
+    private var loading = false
+
+    private fun loadAll() {
+        if (loading) return
+        loading = true
+        Thread {
+            try {
+                for (i in 0 until Spec.FRAMES) {
+                    bBody[i] = bmp("body_$i.png")
+                    bUnder[i] = bmp("under_$i.png")
+                    bShoe[i] = bmp("shoe_$i.png")
+                }
+                bLeg = bmp("legbody.png")
+                bArm = bmp("arm.png")
+                bIris = bmp("iris.png")
+                ready = true
+            } catch (_: Throwable) {
+            }
+            postInvalidate()
+        }.start()
+    }
     private val full = RectF(0f, 0f, Spec.FW, Spec.FH)
     private val bp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
@@ -306,10 +351,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     /** Music state from the service. [sync] = real beats are arriving through [onBeat]; otherwise he keeps his own tempo. */
-    fun setMusic(on: Boolean, sync: Boolean, tempo: Float) {
+    fun setMusic(on: Boolean, sync: Boolean, tempo: Float, energy: Float = 0.6f) {
         music = on
         beatSync = sync && on
         if (tempo in 70f..190f) bpm = lerp(bpm, tempo, 0.4f)
+        danceEnergy = energy.coerceIn(0f, 1f)
     }
 
     /** A beat was detected in the music: pop to it and nudge his beat clock into line. */
@@ -331,6 +377,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     fun dropIn() { placed = false; onCamera = false; setBounds(screenW, screenH, floorY) }
 
     fun start() {
+        loadAll()
         if (running) return
         running = true
         lastNs = System.nanoTime()
@@ -560,6 +607,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val p = plats.firstOrNull { abs(it.left - old.left) < 10f * d && abs(it.top - old.top) < 10f * d }
         if (p == null) { setState(S.FLY); return }
         climbP = p
+        facing = climbDir
         val wallX = if (climbDir > 0) p.left - halfW * 0.8f else p.right + halfW * 0.8f
         vx = 0f; vy = 0f; grounded = false; standPlat = null
         av += (wrapPi(0f - angle) * 110f - av * 15f) * dt
@@ -567,7 +615,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (climbPhase == 0) {
             cx = lerp(cx, wallX, dt * 14f)
             cy -= 120f * d * dt
-            phase += dt * 9f
+            phase += dt * 8f
             if (cy + halfH <= p.top + 3f * d) { climbPhase = 1; mantleT = 0f }
         } else {
             mantleT += dt
@@ -955,7 +1003,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     // ---- animation ---------------------------------------------------------------------------------------------------------------------------------
-    private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float) = l.set(e, cl, cf, dt * 14f)
+    private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float, bend: Float = 0f) = l.set(e, cl, cf, dt * 14f, bend)
 
     private fun animate(dt: Float) {
         val speed = abs(vx)
@@ -967,11 +1015,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val bu = beatClock - floor(beatClock)
         val hop = sin(bu * PI_F)                         // 0 on the beat, 1 half way between beats
         val alt = sin(beatClock * PI_F)                  // swings left / right every beat
-        val style = floor(beatClock / 8f).toInt() and 3   // a new move every 8 beats
+        // a new move every 8 beats; the pool of moves depends on how fast the music is
+        val pool = if (bpm < 100f) poolSlow else if (bpm < 130f) poolMid else poolFast
+        val style = pool[floor(beatClock / 8f).toInt() % pool.size]
         val ty = when {
+            state == S.CLIMB -> climbDir * 76f                 // side-on to the wall, facing it
             moving && (state == S.WALK || state == S.RUN || state == S.FOLLOW) -> facing * 84f
             dancing && style == 2 -> alt * 55f
             dancing && style == 1 -> alt * 20f
+            dancing && style == 4 -> alt * 25f
+            dancing && style == 5 -> alt * 18f
             state == S.TAUNT -> sin(t * 5f) * 16f
             else -> 0f
         }
@@ -999,11 +1052,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 tRock = sin(t * 15f) * 7f
             }
             state == S.CLIMB -> {
-                pose(armA, 150f + s * 22f, 0.5f, 0.85f, dt); pose(armB, 150f - s * 22f, 0.5f, 0.85f, dt)
-                pose(legA, 14f + s * 12f, 0.6f, 0.8f, dt); pose(legB, 14f - s * 12f, 0.6f, 0.8f, dt)
-                tLA = max(0f, s) * 14f; tLB = max(0f, -s) * 14f
-                tRock = s * 3f
-                if (climbPhase == 1) { pose(armA, 70f, 1f, 0f, dt); pose(armB, 70f, 1f, 0f, dt) }
+                if (climbPhase == 0) {                       // hand over hand up the side, feet stepping on the wall
+                    pose(armA, 112f + 26f * s, 0.2f, 1f, dt, -25f + 17f * s)
+                    pose(armB, 112f - 26f * s, 0.2f, 1f, dt, -25f - 17f * s)
+                    pose(legA, 34f + 28f * s, 0.15f, 1f, dt); pose(legB, 34f - 28f * s, 0.15f, 1f, dt)
+                    tLA = max(0f, s) * 12f; tLB = max(0f, -s) * 12f
+                    tBob = abs(s) * 3f
+                } else {                                     // pushing himself over the edge: hands on the top, one knee up
+                    pose(armA, 40f, 0.2f, 1f, dt, -10f); pose(armB, 40f, 0.2f, 1f, dt, -10f)
+                    pose(legA, 82f, 0.15f, 1f, dt); pose(legB, 8f, 0.15f, 1f, dt)
+                }
+                tRock = 7f                                   // leaning into the wall
             }
             state == S.SNAP -> {
                 pose(armA, 120f, 1f, 0.3f, dt); pose(armB, 120f, 1f, 0.3f, dt)
@@ -1023,7 +1082,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pose(legA, 6f, 1f, 0f, dt); pose(legB, 6f, 1f, 0f, dt)
             }
             state == S.WAVE -> {
-                pose(armA, 6f, 1f, 0f, dt); pose(armB, 150f + sin(t * 14f) * 20f, 1f, 0.2f, dt)
+                pose(armA, 6f, 1f, 0f, dt); pose(armB, 128f, 1f, 0.2f, dt, 42f + sin(t * 14f) * 26f)
                 pose(legA, 3f, 1f, 0f, dt); pose(legB, 3f, 1f, 0f, dt)
             }
             state == S.WAKE -> {
@@ -1032,39 +1091,55 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
             dancing -> {
                 when (style) {
-                    0 -> {                                   // pump: arms punch up one after the other
+                    0 -> {                                   // pump: arms punch up one after the other, elbows folding
                         val h2 = sin(((bu + 0.5f) % 1f) * PI_F)
-                        pose(armA, 55f + 100f * hop, 1f, 0.15f, dt); pose(armB, 55f + 100f * h2, 1f, 0.15f, dt)
+                        pose(armA, 55f + 95f * hop, 1f, 0.15f, dt, 75f - 67f * hop)
+                        pose(armB, 55f + 95f * h2, 1f, 0.15f, dt, 75f - 67f * h2)
                         pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
                         tLA = max(0f, alt) * 11f; tLB = max(0f, -alt) * 11f
                         tRock = alt * 3f; tBob = hop * 9f
                     }
-                    1 -> {                                   // disco point, swapping arms every 4 beats
-                        val up = 140f + hop * 20f
-                        val low = 15f + hop * 10f
-                        if (sin(beatClock * PI_F / 4f) > 0f) { pose(armA, up, 1f, 0.1f, dt); pose(armB, low, 1f, 0f, dt) }
-                        else { pose(armB, up, 1f, 0.1f, dt); pose(armA, low, 1f, 0f, dt) }
+                    1 -> {                                   // disco point: one arm to the sky, the other hand on the hip, swapping every 4 beats
+                        val up = 150f + hop * 15f
+                        if (sin(beatClock * PI_F / 4f) > 0f) { pose(armA, up, 1f, 0.1f, dt, 0f); pose(armB, 42f, 1f, 0f, dt, -75f) }
+                        else { pose(armB, up, 1f, 0.1f, dt, 0f); pose(armA, 42f, 1f, 0f, dt, -75f) }
                         pose(legA, 3f, 1f, 0f, dt); pose(legB, 3f, 1f, 0f, dt)
                         tLA = max(0f, alt) * 10f; tLB = max(0f, -alt) * 10f
                         tRock = alt * 7f; tBob = hop * 5f
                     }
-                    2 -> {                                   // twist: he swivels through his side views
-                        pose(armA, 75f + alt * 28f, 1f, 0.2f, dt); pose(armB, 75f - alt * 28f, 1f, 0.2f, dt)
+                    2 -> {                                   // twist: he swivels through his side views, elbows pumping
+                        pose(armA, 80f + alt * 25f, 1f, 0.2f, dt, -35f + alt * 15f)
+                        pose(armB, 80f - alt * 25f, 1f, 0.2f, dt, -35f - alt * 15f)
                         pose(legA, 8f + alt * 8f, 0.8f, 0.5f, dt); pose(legB, 8f - alt * 8f, 0.8f, 0.5f, dt)
                         tLA = max(0f, alt) * 8f; tLB = max(0f, -alt) * 8f
                         tRock = alt * 5f; tBob = hop * 6f
                     }
-                    else -> {                                // jump with both hands in the air
-                        pose(armA, 150f + hop * 18f, 1f, 0.2f, dt); pose(armB, 150f + hop * 18f, 1f, 0.2f, dt)
+                    3 -> {                                   // jump with both hands in the air, hands waving
+                        pose(armA, 150f + hop * 18f, 1f, 0.2f, dt, -hop * 22f)
+                        pose(armB, 150f + hop * 18f, 1f, 0.2f, dt, -hop * 22f)
                         pose(legA, 14f * hop, 0.8f, 0.6f, dt); pose(legB, 14f * hop, 0.8f, 0.6f, dt)
                         tLA = hop * 16f; tLB = hop * 16f
                         tBob = hop * 20f; tRock = sin(beatClock * PI_F * 0.5f) * 3f
                     }
+                    4 -> {                                   // sway: both hands in the air, swaying side to side
+                        pose(armA, 160f + alt * 12f, 1f, 0.2f, dt, -18f + alt * 10f)
+                        pose(armB, 150f - alt * 12f, 1f, 0.2f, dt, 22f - alt * 10f)
+                        pose(legA, 8f, 0.8f, 0.5f, dt); pose(legB, 8f, 0.8f, 0.5f, dt)
+                        tLA = max(0f, alt) * 7f; tLB = max(0f, -alt) * 7f
+                        tRock = alt * 6f; tBob = hop * 4f
+                    }
+                    else -> {                                // cha-cha: hands on hips, hips shaking, little kicks
+                        pose(armA, 40f, 1f, 0f, dt, -78f); pose(armB, 40f, 1f, 0f, dt, -78f)
+                        pose(legA, 4f + max(0f, alt) * 26f, 0.8f, 0.6f, dt); pose(legB, 4f + max(0f, -alt) * 26f, 0.8f, 0.6f, dt)
+                        tLA = max(0f, alt) * 12f; tLB = max(0f, -alt) * 12f
+                        tRock = alt * 9f; tBob = hop * 5f
+                    }
                 }
             }
-            state == S.TAUNT -> {                            // hands by the ears, wiggling: nyah nyah nyah
+            state == S.TAUNT -> {                            // nyah nyah: elbows out, hands up by the ears, wiggling
                 val w = sin(t * 17f)
-                pose(armA, 138f + w * 16f, 0.85f, 0.25f, dt); pose(armB, 138f - w * 16f, 0.85f, 0.25f, dt)
+                pose(armA, 112f + w * 10f, 0.9f, 0.3f, dt, 66f + w * 14f)
+                pose(armB, 112f - w * 10f, 0.9f, 0.3f, dt, 66f - w * 14f)
                 pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
                 val sw = sin(t * 9f)
                 tLA = max(0f, sw) * 6f; tLB = max(0f, -sw) * 6f
@@ -1099,6 +1174,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pose(legA, 0f, 1f, 0f, dt); pose(legB, 0f, 1f, 0f, dt)
             }
         }
+        danceAmp = lerp(danceAmp, 0.6f + 0.4f * danceEnergy, dt * 2f)
+        if (dancing) { tBob *= danceAmp; tRock *= danceAmp }          // livelier music = bigger moves
         if (bumpT > 0f) { pose(armA, 60f, 1f, 0.2f, dt); pose(armB, 60f, 1f, 0.2f, dt) }
         liftA = lerp(liftA, tLA, dt * 25f); liftB = lerp(liftB, tLB, dt * 25f)
         rock = lerp(rock, tRock, dt * 12f); bob = lerp(bob, tBob, dt * 20f)
@@ -1109,6 +1186,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val m = effMood()
         if (state == S.TAUNT) {
             lookTx = sin(t * 9f) * 0.9f; lookTy = -0.25f           // eyes rolling around
+        } else if (state == S.CLIMB) {
+            lookTx = climbDir * 0.6f; lookTy = -0.7f
         } else if (dancing) {
             lookTx = alt * 0.7f; lookTy = -0.1f
         } else if (followActive || state == S.DRAGGED) {
@@ -1174,16 +1253,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
-    private fun desiredWin(): Int = when {
-        physics && !onCamera -> winFull
-        state == S.DRAGGED || state == S.SNAP || state == S.FALLEN || state == S.GETUP -> winDrag
-        else -> winPin
-    }
+    private fun desiredWin(): Int = if (physics && !onCamera) winFull else winSmall
 
     private fun pushWindow() {
         val side = desiredWin()
-        val x = (cx - side / 2f).toInt()
-        val y = (cy - side / 2f).toInt()
+        val fx0 = cx - side / 2f
+        val fy0 = cy - side / 2f
+        val x = floor(fx0).toInt()
+        val y = floor(fy0).toInt()
+        subX = fx0 - x                      // the window sits on whole pixels: draw him the leftover fraction inside it
+        subY = fy0 - y
         if (x != lastX || y != lastY || side != lastSide) {
             lastX = x; lastY = y; lastSide = side
             host?.layout(x, y, side)
@@ -1247,6 +1326,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
 
     private val ER = Spec.HRY
+    private val ELBOW_Y = Spec.SHOULDER_Y + 82f
     private val pBase = paint(0xFF26262C.toInt())
     private val pSclera = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
@@ -1270,6 +1350,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
     private val pLidEdge = paint(0x55782800, Paint.Style.STROKE, 1.6f)
     private val pGlint = paint(0xCCFFFFFF.toInt())
+    private val pElbow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            -7f, -8f, 32f,
+            intArrayOf(0xFFF6BE3E.toInt(), 0xFFE9A327.toInt(), 0xFFC98512.toInt()),
+            floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
+        )
+    }
     private val pMouthDark = paint(0xFF2A0C10.toInt())
     private val pMouthLine = paint(0xFF3A160E.toInt(), Paint.Style.STROKE, 3.4f)
     private val pLip = paint(0x883A160E.toInt(), Paint.Style.STROKE, 1.8f)
@@ -1297,22 +1384,34 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val dx = (px - Spec.FW / 2f) * k
         val dy = (py - Spec.FH / 2f) * k
         val ca = cos(angle); val sa = sin(angle)
-        fx = width / 2f + dx * ca - dy * sa
-        fy = height / 2f + dx * sa + dy * ca
+        fx = width / 2f + subX + dx * ca - dy * sa
+        fy = height / 2f + subY + dx * sa + dy * ca
     }
 
     override fun onDraw(c: Canvas) {
+        if (!ready) return
+        // the window is still being resized (it lands a frame after we ask): skip that one odd frame instead of drawing it misplaced
+        // (never more than a few frames in a row, in case the system gives the window a slightly different size)
+        if (lastSide != 0 && (width != lastSide || height != lastSide)) {
+            if (sizeSkip < 6) { sizeSkip++; return }
+        } else {
+            sizeSkip = 0
+        }
         val m = effMood()
         val mirror = yaw < 0f
         val ay = abs(yaw).coerceIn(0f, 89.9f)
-        val fi = ay / 90f * (Spec.FRAMES - 1)
-        val i0 = min(floor(fi).toInt(), Spec.FRAMES - 2)
-        val fr = fi - i0
+        // one sprite every 5 degrees, picked by nearest: no crossfade, so no ghost double goggles
+        val fi = (ay / 90f * (Spec.FRAMES - 1)).roundToInt().coerceIn(0, Spec.FRAMES - 1)
         val psi = rad(ay)
         val cs = cos(psi)
+        val body = bBody[fi] ?: return
+        val under = bUnder[fi] ?: return
+        val shoe = bShoe[fi] ?: return
+        val legBmp = bLeg ?: return
+        val armBmp = bArm ?: return
 
         c.save()
-        c.translate(width / 2f, height / 2f)
+        c.translate(width / 2f + subX, height / 2f + subY)
         c.rotate(Math.toDegrees(angle.toDouble()).toFloat())
         c.scale(k, k)
         c.translate(-Spec.FW / 2f, -Spec.FH / 2f)
@@ -1324,59 +1423,72 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (mirror) c.scale(-1f, 1f, Spec.AXIS, 0f)
 
         // far leg, near leg
-        drawLeg(c, legB, +Spec.LEG_LAT * cs, liftB, psi, i0, fr)
-        drawLeg(c, legA, -Spec.LEG_LAT * cs, liftA, psi, i0, fr)
+        drawLeg(c, legB, +Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
+        drawLeg(c, legA, -Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
 
         c.save()
         c.translate(0f, -bob)
         c.rotate(rock, Spec.AXIS, Spec.HIP_Y)
         val nearFront = ay >= 22f
-        drawArm(c, armB, +Spec.ARM_LAT * cs, psi)                 // far arm, behind the body
-        if (!nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi) // facing you: both arms hang behind the body (joined at the shoulder)
-        drawEye(c, i0, fr, mirror, ay)
-        c.drawBitmap(bBody[i0], null, full, bp)
-        if (fr > 0.02f) {
-            bp.alpha = (255 * fr).toInt()
-            c.drawBitmap(bBody[i0 + 1], null, full, bp)
-            bp.alpha = 255
-        }
-        drawMouth(c, i0, fr)
-        if (nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi)  // turned: the near arm is in front
+        drawArm(c, armB, +Spec.ARM_LAT * cs, psi, armBmp)                 // far arm, behind the body
+        if (!nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi, armBmp) // facing you: both arms hang behind the body (joined at the shoulder)
+        c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
+        drawEye(c, fi, mirror, ay)
+        c.drawBitmap(body, null, full, bp)
+        drawMouth(c, fi)
+        if (nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi, armBmp)  // turned: the near arm is in front
         c.restore()
         c.restore()
         drawFx(c, m)
     }
 
-    private fun drawArm(c: Canvas, l: Limb, dx: Float, psi: Float) {
+    /** An arm with a real elbow: upper arm and forearm are the same sprite, cut at the elbow and folded. */
+    private fun drawArm(c: Canvas, l: Limb, dx: Float, psi: Float, arm: Bitmap) {
+        val bs = l.bendScreen(psi)
         c.save()
         c.translate(dx, 0f)
         c.rotate(l.rot(psi), Spec.AXIS, Spec.SHOULDER_Y)
-        if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)          // one arm sprite, mirrored for the other side
-        c.drawBitmap(bArm, null, full, bp)
+        if (abs(bs) < 1.5f) {
+            c.save()
+            if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)          // one arm sprite, mirrored for the other side
+            c.drawBitmap(arm, null, full, bp)
+            c.restore()
+        } else {
+            c.save()                                                    // upper arm
+            c.clipRect(0f, 0f, Spec.FW, ELBOW_Y + 4f)
+            if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)
+            c.drawBitmap(arm, null, full, bp)
+            c.restore()
+            c.save()                                                    // forearm and hand, folded at the elbow
+            c.rotate(bs, Spec.AXIS, ELBOW_Y)
+            c.clipRect(0f, ELBOW_Y - 3f, Spec.FW, Spec.FH)
+            if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)
+            c.drawBitmap(arm, null, full, bp)
+            c.restore()
+            c.save()                                                    // round elbow joint hides the seam
+            c.translate(Spec.AXIS + (if (l.side > 0f) 2f else -2f), ELBOW_Y)
+            c.drawCircle(0f, 0f, 23f, pElbow)
+            c.restore()
+        }
         c.restore()
     }
 
-    private fun drawLeg(c: Canvas, l: Limb, dx: Float, lift: Float, psi: Float, i0: Int, fr: Float) {
+    private fun drawLeg(c: Canvas, l: Limb, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
         val sy = 1f - 0.6f * sitAmt
         c.save()
         c.translate(dx, -lift)
         c.scale(1f, sy, 0f, Spec.HIP_Y)
         c.rotate(l.rot(psi), Spec.AXIS, Spec.HIP_Y)
-        c.drawBitmap(bLeg, null, full, bp)
-        c.drawBitmap(bShoe[i0], null, full, bp)
-        if (fr > 0.02f) {
-            bp.alpha = (255 * fr).toInt()
-            c.drawBitmap(bShoe[i0 + 1], null, full, bp)
-            bp.alpha = 255
-        }
+        c.drawBitmap(legBmp, null, full, bp)
+        c.drawBitmap(shoe, null, full, bp)
         c.restore()
     }
 
     /** The eye sits recessed behind the goggle glass, so it slides sideways as he turns. */
-    private fun drawEye(c: Canvas, i0: Int, fr: Float, mirror: Boolean, ay: Float) {
-        val hcx = lerp(Spec.HOLE_CX[i0], Spec.HOLE_CX[i0 + 1], fr)
-        val hrx = max(1f, lerp(Spec.HOLE_RX[i0], Spec.HOLE_RX[i0 + 1], fr))
-        val ecx = lerp(Spec.EYE_CX[i0], Spec.EYE_CX[i0 + 1], fr)
+    private fun drawEye(c: Canvas, fi: Int, mirror: Boolean, ay: Float) {
+        val hcx = Spec.HOLE_CX[fi]
+        val hrx = max(1f, Spec.HOLE_RX[fi])
+        val ecx = Spec.EYE_CX[fi]
         val hy = Spec.HY
         c.save()
         clipPath.reset()
@@ -1409,7 +1521,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.translate(ox, oy)
         if (effMood() == Mood.DIZZY) c.rotate(t * 520f)
         rf.set(-half, -half, half, half)
-        c.drawBitmap(bIris, null, rf, bp)
+        bIris?.let { c.drawBitmap(it, null, rf, bp) }
         c.restore()
         c.drawCircle(ox - half * 0.35f, oy - half * 0.4f, half * 0.16f, pGlint)
 
@@ -1437,10 +1549,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     /** One smooth parametric mouth: no sprite swapping, so it never pops between expressions. Big enough to read at phone size. */
-    private fun drawMouth(c: Canvas, i0: Int, fr: Float) {
-        val sc = lerp(Spec.MOUTH_SC[i0], Spec.MOUTH_SC[i0 + 1], fr)
+    private fun drawMouth(c: Canvas, fi: Int) {
+        val sc = Spec.MOUTH_SC[fi]
         if (sc < 0.12f) return
-        val mcx = lerp(Spec.MOUTH_CX[i0], Spec.MOUTH_CX[i0 + 1], fr)
+        val mcx = Spec.MOUTH_CX[fi]
         val w = 88f * mouthW
         val s = mouthS.coerceIn(-1f, 1f)
         val o = mouthO.coerceIn(0f, 1f)
