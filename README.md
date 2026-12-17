@@ -47,3 +47,10 @@ then paste the printed numbers into Spec.kt (spec.json is written next to the sp
 - **Climb loop fixed.** Icons too close to the top of the screen to stand on (his head would hit the screen edge) are no longer
   climb / jump targets, there is a little head-room allowance, and a watchdog aborts any climb that takes more than 6 s and
   leaves that icon alone for 15 s.
+
+### Update 3: rubbery arms
+- **One continuous bendable arm** (`CompanionView.drawArm`, a `drawBitmapMesh` along a curve) instead of two hinged halves + an elbow ball.
+- **Soft spring physics** (`Limb.drive`, `Limb.stepLag`): arms overshoot and settle, the forearm is looser than the upper arm,
+  the hand trails behind the arm and wobbles into place, his own acceleration shoves the hands (start walking: they swing back),
+  and landing flings them out. Tune the feel with the `ARM_*`, `FORE_*`, `LAG_*` constants in `Limb`, the `3f` push gain in `animate()`, and `380f` fling in `land()`.
+- **Arm sprite**: slimmer, tapered, matte (same upper-left light as the body), no pipe seam at the wrist, softer glove.

@@ -78,7 +78,19 @@ def limb_rot(side, e, cl, cf, psi, extra=0.0):
     return math.degrees(math.atan2(-x, y))
 
 
-def draw_arm(canvas, base, side, e, cl, cf, bend, dx, psi):
+def smooth01(x):
+    t = min(1.0, max(0.0, x)); return t * t * (3 - 2 * t)
+
+
+def arm_angle(s, bs, fl):
+    return math.radians(bs * smooth01((s - 44) / 76) + fl * smooth01((s - 14) / 160))
+
+
+MESH_H = 51
+
+
+def draw_arm(canvas, base, side, e, cl, cf, bend, dx, psi, flop=0.0):
+    """one continuous bending arm: the same centre-line walk the app does for drawBitmapMesh, drawn strip by strip"""
     c = base.copy()
     c.translate(dx, 0)
     ru = limb_rot(side, e, cl, cf, psi)
@@ -86,17 +98,41 @@ def draw_arm(canvas, base, side, e, cl, cf, bend, dx, psi):
     bs = limb_rot(side, e, cl, cf, psi, bend) - ru
     while bs > 180: bs -= 360
     while bs < -180: bs += 360
-    if abs(bs) < 1.5:
+    if abs(bs) < 1.5 and abs(flop) < 1.5:
         blit(canvas, arm, c)
         return
-    # mirror is applied to the bitmap only, so the bend rotation lives in the un-mirrored frame (as in the app)
-    c2 = base.copy(); c2.translate(dx, 0); c2.rotate(ru, AXIS, SHOULDER_Y)
-    up = c2.copy()
-    blit(canvas, arm, up, clip=(0, 0, FW, ELBOW_Y + 4))
-    fo = c2.copy(); fo.rotate(bs, AXIS, ELBOW_Y)
-    blit(canvas, arm, fo, clip=(0, ELBOW_Y - 3, FW, FH))
-    cap = c2.copy(); cap.rotate(bs * 0.5, AXIS, ELBOW_Y)
-    disc(canvas, cap, AXIS + 2, ELBOW_Y, 23.0, ELB)
+    rowH = FH / MESH_H
+    pts = []
+    px, py, prev = AXIS, SHOULDER_Y, 0.0
+    for j in range(MESH_H + 1):
+        y = j * rowH; sj = y - SHOULDER_Y
+        if sj <= 0:
+            px, py, nx, ny = AXIS, y, 1.0, 0.0
+        else:
+            ds = sj - prev
+            mid = arm_angle(prev + ds * 0.5, bs, flop)
+            px -= math.sin(mid) * ds; py += math.cos(mid) * ds; prev = sj
+            ang = arm_angle(sj, bs, flop); nx, ny = math.cos(ang), math.sin(ang)
+        pts.append(((px - AXIS * nx, py - AXIS * ny), (px + (FW - AXIS) * nx, py + (FW - AXIS) * ny)))
+    h, w = canvas.shape[:2]
+    to_canvas = np.diag([S, S, 1]) @ np.array([[1, 0, PAD], [0, 1, PAD], [0, 0, 1]]) @ c.m
+    def cv(p): q = to_canvas @ np.array([p[0], p[1], 1.0]); return q[:2]
+    for j in range(MESH_H):
+        y0, y1 = j * rowH, (j + 1) * rowH
+        if y1 < SHOULDER_Y - 40 or y0 > 470: continue
+        tl, tr = cv(pts[j][0]), cv(pts[j][1]); bl, br = cv(pts[j + 1][0]), cv(pts[j + 1][1])
+        sTL, sTR, sBL, sBR = [0, y0 * 2], [FW * 2, y0 * 2], [0, y1 * 2], [FW * 2, y1 * 2]
+        strip = arm.copy(); strip[:int(y0 * 2) - 1] = 0; strip[int(y1 * 2) + 1:] = 0
+        p = np.dstack([strip[..., :3] * strip[..., 3:4], strip[..., 3:4]])
+        for tri_s, tri_d in (([sTL, sTR, sBL], [tl, tr, bl]), ([sTR, sBR, sBL], [tr, br, bl])):
+            Mx = cv2.getAffineTransform(np.float32(tri_s), np.float32(tri_d))
+            wp = cv2.warpAffine(p, Mx, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+            m = np.zeros((h, w), np.float32)
+            cx_, cy_ = np.mean(tri_d, axis=0)
+            grown = [np.array(q) + (np.array(q) - [cx_, cy_]) * 0.04 for q in tri_d]    # tiny overlap hides hairline seams
+            cv2.fillConvexPoly(m, np.round(np.array(grown) * 16).astype(np.int32), 1.0, lineType=cv2.LINE_AA, shift=4)
+            al = wp[..., 3:4] * m[..., None]
+            canvas[...] = wp * m[..., None] + canvas * (1 - al)
 
 
 def draw_leg(canvas, base, side, e, cl, cf, dx, lift, psi, fi):
@@ -121,10 +157,11 @@ def render(pose):
     near_front = ay >= 22
     far, near = (armA, armB) if flip else (armB, armA)
     far_sd = -1 if flip else 1
-    draw_arm(canvas, b, far_sd, *far, far_sd * ARM_LAT * cs, psi)
-    if not near_front: draw_arm(canvas, b, -far_sd, *near, -far_sd * ARM_LAT * cs, psi)
+    fl = lambda a: a[4] if len(a) > 4 else 0.0
+    draw_arm(canvas, b, far_sd, *far[:4], far_sd * ARM_LAT * cs, psi, fl(far))
+    if not near_front: draw_arm(canvas, b, -far_sd, *near[:4], -far_sd * ARM_LAT * cs, psi, fl(near))
     blit(canvas, under[fi], b); blit(canvas, body[fi], b)
-    if near_front: draw_arm(canvas, b, -far_sd, *near, -far_sd * ARM_LAT * cs, psi)
+    if near_front: draw_arm(canvas, b, -far_sd, *near[:4], -far_sd * ARM_LAT * cs, psi, fl(near))
     return (np.clip(canvas[..., :3], 0, 1) * 255).astype(np.uint8)
 
 

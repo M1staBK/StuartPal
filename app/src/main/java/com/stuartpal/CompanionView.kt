@@ -41,6 +41,9 @@ private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t.coerceIn(0f, 1f
 private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 private fun rad(d: Float) = d * PI_F / 180f
 
+private const val MESH_W = 1
+private const val MESH_H = 51            // 510 / 51 = a mesh row every 10 sprite pixels
+
 private fun wrapDeg(a: Float): Float {
     var x = a
     while (x > 180f) x -= 360f
@@ -56,6 +59,42 @@ private class Limb(val side: Float) {
     var b = 0f      // elbow bend (arms only): extra lift of the forearm on top of [e], in the same plane
     fun set(te: Float, tcl: Float, tcf: Float, k: Float, tb: Float = 0f) {
         e = lerp(e, te, k); cl = lerp(cl, tcl, k); cf = lerp(cf, tcf, k); b = lerp(b, tb, k)
+    }
+
+    // ---- soft, rubbery arm physics (arms only) ----
+    private var ve = 0f; private var vcl = 0f; private var vcf = 0f; private var vb = 0f
+    var lag = 0f            // a slower copy of the arm's screen angle: the hand trails behind it, then catches up with a wobble
+    var lagV = 0f
+
+    /** Move towards a pose like a spring: it overshoots a little and settles, the forearm even looser than the upper arm. */
+    fun drive(te: Float, tcl: Float, tcf: Float, tb: Float, dt: Float) {
+        val h = min(dt, 0.033f)
+        ve += (ARM_W2 * (te - e) - ARM_D * ve) * h; e += ve * h
+        vcl += (ARM_W2 * (tcl - cl) - ARM_D * 1.3f * vcl) * h; cl += vcl * h
+        vcf += (ARM_W2 * (tcf - cf) - ARM_D * 1.3f * vcf) * h; cf += vcf * h
+        vb += (FORE_W2 * (tb - b) - FORE_D * vb) * h; b += vb * h
+    }
+
+    /** [target] = where the arm points on screen now; [push] = how hard the body's own acceleration shoves the hand (deg/s^2). */
+    fun stepLag(target: Float, dt: Float, push: Float) {
+        val h = min(dt, 0.033f)
+        val err = wrapDeg(target - lag)
+        lagV += (LAG_W2 * err - LAG_D * lagV + push) * h
+        lag = wrapDeg(lag + lagV * h)
+    }
+
+    /** How far the hand trails the arm (degrees, negative = behind a clockwise swing), limited so it never folds over itself. */
+    fun flop(target: Float): Float = wrapDeg(lag - target).coerceIn(-70f, 70f)
+
+    fun kick(v: Float) { lagV += v }
+
+    private companion object {
+        const val ARM_W2 = 22f * 22f
+        const val ARM_D = 2f * 0.62f * 22f
+        const val FORE_W2 = 18f * 18f
+        const val FORE_D = 2f * 0.42f * 18f
+        const val LAG_W2 = 15f * 15f
+        const val LAG_D = 2f * 0.36f * 15f
     }
     /** [sd] is the side of the picture this limb is drawn on (it swaps when he faces left); [psi] is signed: negative = turned to his left. */
     fun rot(psi: Float, extra: Float = 0f, sd: Float = side): Float {
@@ -130,6 +169,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var t = 0f
     private var grounded = false
     private var squash = 0f
+    private var prevArmCx = 0f
+    private var armVx = 0f
+    private var prevArmVx = 0f
     private var squashV = 0f
     private var softLand = false
     private var edgeChecked = false
@@ -835,6 +877,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (imp < 120f * d) return
         squash = -min(0.32f, imp / (5200f * d))
         squashV = 0f
+        val fling = min(1f, imp / (1100f * d)) * 380f             // arms fly out and wobble back, like in the films
+        armA.kick(fling); armB.kick(-fling)
         if (state == S.FLY) {
             if (softLand) { softLand = false; setState(S.IDLE); return }
             val tilt = abs(wrapPi(angle))
@@ -1023,7 +1067,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     // ---- animation ---------------------------------------------------------------------------------------------------------------------------------
-    private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float, bend: Float = 0f) = l.set(e, cl, cf, dt * 14f, bend)
+    private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float, bend: Float = 0f) {
+        if (l === armA || l === armB) l.drive(e, cl, cf, bend, dt) else l.set(e, cl, cf, dt * 14f, bend)
+    }
 
     private fun animate(dt: Float) {
         val speed = abs(vx)
@@ -1199,6 +1245,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (bumpT > 0f) { pose(armA, 60f, 1f, 0.2f, dt); pose(armB, 60f, 1f, 0.2f, dt) }
         liftA = lerp(liftA, tLA, dt * 25f); liftB = lerp(liftB, tLB, dt * 25f)
         rock = lerp(rock, tRock, dt * 12f); bob = lerp(bob, tBob, dt * 20f)
+        // the hands trail behind the arms and get shoved by his own acceleration (start walking: they swing back)
+        val bvxNow = (cx - prevArmCx) / max(dt, 0.001f)
+        prevArmCx = cx
+        armVx = lerp(armVx, bvxNow, min(1f, dt * 20f))
+        val acc = ((armVx - prevArmVx) / max(dt, 0.001f) / d).coerceIn(-1800f, 1800f)
+        prevArmVx = armVx
+        val aay = abs(yaw).coerceIn(0f, 89.9f)
+        val psiArm = rad(if (yaw < 0f) -aay else aay)
+        val rA = armA.rot(psiArm, 0f, -1f)
+        val rB = armB.rot(psiArm, 0f, 1f)
+        armA.stepLag(rA, dt, acc * 3f * cos(rad(rA)))
+        armB.stepLag(rB, dt, acc * 3f * cos(rad(rB)))
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
         shift = lerp(shift, tShift, dt * 10f)
 
@@ -1346,7 +1404,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
 
     private val ER = Spec.HRY
-    private val ELBOW_Y = Spec.SHOULDER_Y + 82f
     private val LEFT_K = 48f / 84f      // a left turn of 84 "app degrees" is the left-turning sprite at -48 (the mirror image of 84 to the right)
     private val pBase = paint(0xFF26262C.toInt())
     private val pSclera = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1371,13 +1428,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
     private val pLidEdge = paint(0x55782800, Paint.Style.STROKE, 1.6f)
     private val pGlint = paint(0xCCFFFFFF.toInt())
-    private val pElbow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(
-            -7f, -8f, 32f,
-            intArrayOf(0xFFF6BE3E.toInt(), 0xFFE9A327.toInt(), 0xFFC98512.toInt()),
-            floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
-        )
-    }
     private val pMouthDark = paint(0xFF2A0C10.toInt())
     private val pMouthLine = paint(0xFF3A160E.toInt(), Paint.Style.STROKE, 3.4f)
     private val pLip = paint(0x883A160E.toInt(), Paint.Style.STROKE, 1.8f)
@@ -1472,28 +1522,54 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         drawFx(c, m)
     }
 
-    /** An arm with a real elbow: upper arm and forearm are the same sprite, cut at the elbow and folded. [sd] = picture side it is drawn on. */
+    // The arm is ONE sprite bent smoothly along a curve (a mesh), so it curves like rubber at the elbow instead of hinging like a pipe.
+    private val meshV = FloatArray((MESH_W + 1) * (MESH_H + 1) * 2)
+
+    private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
+
+    /** Bend of the arm [s] pixels down from the shoulder: the elbow turn [bs] around the elbow, the trailing hand [fl] towards the tip. */
+    private fun armAngle(s: Float, bs: Float, fl: Float): Float =
+        rad(bs * smooth01((s - 44f) / 76f) + fl * smooth01((s - 14f) / 160f))
+
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
+        val ru = l.rot(psi, 0f, sd)
         val bs = l.bendScreen(psi, sd)
+        val fl = l.flop(ru)
         c.save()
         c.translate(dx, 0f)
-        c.rotate(l.rot(psi, 0f, sd), Spec.AXIS, Spec.SHOULDER_Y)
-        if (abs(bs) < 1.5f) {
-            c.drawBitmap(arm, null, full, bp)                           // never flipped: the light always comes from the upper left
+        c.rotate(ru, Spec.AXIS, Spec.SHOULDER_Y)
+        if (abs(bs) < 1.5f && abs(fl) < 1.5f) {
+            c.drawBitmap(arm, null, full, bp)                           // straight: plain sprite (never flipped: the light is always upper left)
         } else {
-            c.save()                                                    // upper arm
-            c.clipRect(0f, 0f, Spec.FW, ELBOW_Y + 4f)
-            c.drawBitmap(arm, null, full, bp)
-            c.restore()
-            c.save()                                                    // forearm and hand, folded at the elbow
-            c.rotate(bs, Spec.AXIS, ELBOW_Y)
-            c.clipRect(0f, ELBOW_Y - 3f, Spec.FW, Spec.FH)
-            c.drawBitmap(arm, null, full, bp)
-            c.restore()
-            c.save()                                                    // round elbow joint hides the seam
-            c.translate(Spec.AXIS + 2f, ELBOW_Y)
-            c.drawCircle(0f, 0f, 23f, pElbow)
-            c.restore()
+            // walk the arm's centre line down from the shoulder and hang each row of the sprite on it
+            val rowH = Spec.FH / MESH_H
+            var px = Spec.AXIS
+            var py = Spec.SHOULDER_Y
+            var prevS = 0f
+            for (j in 0..MESH_H) {
+                val y = j * rowH
+                val sj = y - Spec.SHOULDER_Y
+                val nxv: Float
+                val nyv: Float
+                if (sj <= 0f) {
+                    px = Spec.AXIS; py = y; nxv = 1f; nyv = 0f
+                } else {
+                    val ds = sj - prevS
+                    val mid = armAngle(prevS + ds * 0.5f, bs, fl)
+                    px -= sin(mid) * ds
+                    py += cos(mid) * ds
+                    prevS = sj
+                    val ang = armAngle(sj, bs, fl)
+                    nxv = cos(ang); nyv = sin(ang)
+                }
+                for (i in 0..MESH_W) {
+                    val off = i * Spec.FW / MESH_W - Spec.AXIS
+                    val k2 = (j * (MESH_W + 1) + i) * 2
+                    meshV[k2] = px + off * nxv
+                    meshV[k2 + 1] = py + off * nyv
+                }
+            }
+            c.drawBitmapMesh(arm, MESH_W, MESH_H, meshV, 0, null, 0, bp)
         }
         c.restore()
     }
