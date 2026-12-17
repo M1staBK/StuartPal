@@ -57,14 +57,15 @@ private class Limb(val side: Float) {
     fun set(te: Float, tcl: Float, tcf: Float, k: Float, tb: Float = 0f) {
         e = lerp(e, te, k); cl = lerp(cl, tcl, k); cf = lerp(cf, tcf, k); b = lerp(b, tb, k)
     }
-    fun rot(psi: Float, extra: Float = 0f): Float {
+    /** [sd] is the side of the picture this limb is drawn on (it swaps when he faces left); [psi] is signed: negative = turned to his left. */
+    fun rot(psi: Float, extra: Float = 0f, sd: Float = side): Float {
         val er = rad(e + extra)
-        val x = sin(er) * (side * cl * cos(psi) + cf * sin(psi))
+        val x = sin(er) * (sd * cl * cos(psi) + cf * sin(psi))
         val y = cos(er)
         return atan2(-x, y) * 180f / PI_F
     }
     /** How far the forearm is turned against the upper arm on screen (degrees). */
-    fun bendScreen(psi: Float): Float = wrapDeg(rot(psi, b) - rot(psi))
+    fun bendScreen(psi: Float, sd: Float = side): Float = wrapDeg(rot(psi, b, sd) - rot(psi, 0f, sd))
 }
 
 /**
@@ -152,6 +153,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var climbP: RectF? = null
     private var climbDir = 1
     private var climbPhase = 0
+    private var climbT = 0f
+    private var climbBan = RectF()
+    private var climbBanUntil = 0L
     private var mantleT = 0f
 
     // snap (hop onto the camera)
@@ -413,6 +417,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     // ---- simulation -----------------------------------------------------------------------------------------------------
+    /** Highest his centre may go: the empty margin above the sprite's head may poke off the top of the screen. */
+    private val ceilingY = halfH - 0.04f * bodyH
+
+    /** Can he stand on [p] without his head hitting the top of the screen? (Icons in the top row can be too high for that.) */
+    private fun standable(p: RectF) = p.top - halfH >= ceilingY + 1f * d
+
     private fun contactOffset() = halfH * abs(cos(angle)) + halfW * abs(sin(angle))
     private fun effMood(): Mood = if (state == S.DRAGGED && stateT > 3.5f) Mood.ANGRY else mood
 
@@ -535,7 +545,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val wx = halfW * abs(cos(angle)) + halfH * abs(sin(angle))
         if (cx < wx) { cx = wx; vx = abs(vx) * 0.4f; if (state == S.WALK || state == S.RUN) facing = 1 }
         if (cx > screenW - wx) { cx = screenW - wx; vx = -abs(vx) * 0.4f; if (state == S.WALK || state == S.RUN) facing = -1 }
-        if (cy < halfH) { cy = halfH; vy = abs(vy) * 0.3f }
+        if (cy < ceilingY) { cy = ceilingY; vy = abs(vy) * 0.3f }
 
         // what am I standing on?
         foot = cy + contactOffset()
@@ -585,14 +595,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (dir == 0) return false
         val foot = cy + halfH
         val edge = cx + dir * halfW
+        val now = SystemClock.uptimeMillis()
         for (p in plats) {
             if (p === standPlat) continue
+            if (!standable(p)) continue                          // too close to the top of the screen to stand on: he would loop forever
+            if (now < climbBanUntil && sameRect(p, climbBan)) continue
             if (p.top >= foot - 8f * d) continue                 // not above my feet
             if (foot - p.top > 3.2f * bodyH) continue            // too high
             if (foot - p.bottom > 0.9f * bodyH) continue         // its lower edge is out of reach
             val near = if (dir > 0) p.left - edge else edge - p.right
             if (near < -6f * d || near > 10f * d) continue
-            climbP = p; climbDir = dir; climbPhase = 0; mantleT = 0f
+            climbP = p; climbDir = dir; climbPhase = 0; mantleT = 0f; climbT = 0f
             vx = 0f; vy = 0f
             setState(S.CLIMB)
             return true
@@ -607,6 +620,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val p = plats.firstOrNull { abs(it.left - old.left) < 10f * d && abs(it.top - old.top) < 10f * d }
         if (p == null) { setState(S.FLY); return }
         climbP = p
+        climbT += dt
+        if (!standable(p) || climbT > 6f) {                      // can't be stood on, or taking far too long: give up and leave it alone for a while
+            climbBan = RectF(p); climbBanUntil = SystemClock.uptimeMillis() + 15_000L
+            vy = 0f; softLand = true
+            setState(S.FLY)
+            return
+        }
         facing = climbDir
         val wallX = if (climbDir > 0) p.left - halfW * 0.8f else p.right + halfW * 0.8f
         vx = 0f; vy = 0f; grounded = false; standPlat = null
@@ -633,7 +653,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun jumpToPlatform(target: RectF? = null): Boolean {
         val foot = cy + halfH
         val p = target ?: plats.filter {
-            it.top < foot - bodyH * 0.35f && foot - it.top < 2.5f * bodyH &&
+            standable(it) && it.top < foot - bodyH * 0.35f && foot - it.top < 2.5f * bodyH &&
                 abs((it.left + it.right) / 2f - cx) < 5f * bodyH
         }.randomOrNull() ?: return false
         val lo = p.left + halfW
@@ -950,7 +970,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (plats.isEmpty()) return false
         val foot = cy + halfH
         val here = standPlat
-        val cands = plats.filter { it !== here && (foot - it.top) < 2.5f * bodyH && it.width() > halfW * 1.2f }
+        val cands = plats.filter { it !== here && standable(it) && (foot - it.top) < 2.5f * bodyH && it.width() > halfW * 1.2f }
         if (cands.isEmpty()) return false
         val higher = cands.filter { it.top < foot - bodyH * 0.3f }
         val pool = if (higher.isNotEmpty() && Random.nextFloat() < 0.65f) higher else cands
@@ -1062,7 +1082,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     pose(armA, 40f, 0.2f, 1f, dt, -10f); pose(armB, 40f, 0.2f, 1f, dt, -10f)
                     pose(legA, 82f, 0.15f, 1f, dt); pose(legB, 8f, 0.15f, 1f, dt)
                 }
-                tRock = 7f                                   // leaning into the wall
+                tRock = 7f * climbDir                        // leaning into the wall
             }
             state == S.SNAP -> {
                 pose(armA, 120f, 1f, 0.3f, dt); pose(armB, 120f, 1f, 0.3f, dt)
@@ -1327,6 +1347,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private val ER = Spec.HRY
     private val ELBOW_Y = Spec.SHOULDER_Y + 82f
+    private val LEFT_K = 48f / 84f      // a left turn of 84 "app degrees" is the left-turning sprite at -48 (the mirror image of 84 to the right)
     private val pBase = paint(0xFF26262C.toInt())
     private val pSclera = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
@@ -1398,12 +1419,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             sizeSkip = 0
         }
         val m = effMood()
-        val mirror = yaw < 0f
+        // He turns for real, both ways: there is no mirroring any more, so the light always comes from his upper left
+        // and the goggle sweeps smoothly across his face when he turns through the front view.
+        val flip = yaw < 0f
         val ay = abs(yaw).coerceIn(0f, 89.9f)
-        // one sprite every 5 degrees, picked by nearest: no crossfade, so no ghost double goggles
-        val fi = (ay / 90f * (Spec.FRAMES - 1)).roundToInt().coerceIn(0, Spec.FRAMES - 1)
-        val psi = rad(ay)
+        val spriteYaw = if (flip) -ay * LEFT_K else ay                  // turning left uses the real left-turning sprites
+        val fi = ((spriteYaw - Spec.YAW_MIN) / Spec.YAW_STEP).roundToInt().coerceIn(0, Spec.FRAMES - 1)
+        val psi = rad(if (flip) -ay else ay)                            // signed turn, for the limbs
         val cs = cos(psi)
+        // arm/leg A stays on the picture's left and B on the right, so nothing jumps across when he turns through the front view;
+        // only which arm is nearer to us changes
+        val sdA = -1f
+        val sdB = 1f
         val body = bBody[fi] ?: return
         val under = bUnder[fi] ?: return
         val shoe = bShoe[fi] ?: return
@@ -1420,72 +1447,70 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.scale(1f - squash * 0.6f, 1f + squash)
         c.translate(-Spec.FW / 2f, -Spec.FH)
         c.translate(0f, shift + sitAmt * 52f)
-        if (mirror) c.scale(-1f, 1f, Spec.AXIS, 0f)
 
         // far leg, near leg
-        drawLeg(c, legB, +Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
-        drawLeg(c, legA, -Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
+        drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
+        drawLeg(c, legA, sdA, sdA * Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
 
         c.save()
         c.translate(0f, -bob)
         c.rotate(rock, Spec.AXIS, Spec.HIP_Y)
         val nearFront = ay >= 22f
-        drawArm(c, armB, +Spec.ARM_LAT * cs, psi, armBmp)                 // far arm, behind the body
-        if (!nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi, armBmp) // facing you: both arms hang behind the body (joined at the shoulder)
+        val farArm = if (flip) armA else armB
+        val nearArm = if (flip) armB else armA
+        val farSd = if (flip) sdA else sdB
+        val nearSd = -farSd
+        drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)                 // far arm, behind the body
+        if (!nearFront) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp) // facing you: both arms hang behind the body (joined at the shoulder)
         c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
-        drawEye(c, fi, mirror, ay)
+        drawEye(c, fi, if (flip) -1f else 1f, ay)
         c.drawBitmap(body, null, full, bp)
         drawMouth(c, fi)
-        if (nearFront) drawArm(c, armA, -Spec.ARM_LAT * cs, psi, armBmp)  // turned: the near arm is in front
+        if (nearFront) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)  // turned: the near arm is in front
         c.restore()
         c.restore()
         drawFx(c, m)
     }
 
-    /** An arm with a real elbow: upper arm and forearm are the same sprite, cut at the elbow and folded. */
-    private fun drawArm(c: Canvas, l: Limb, dx: Float, psi: Float, arm: Bitmap) {
-        val bs = l.bendScreen(psi)
+    /** An arm with a real elbow: upper arm and forearm are the same sprite, cut at the elbow and folded. [sd] = picture side it is drawn on. */
+    private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
+        val bs = l.bendScreen(psi, sd)
         c.save()
         c.translate(dx, 0f)
-        c.rotate(l.rot(psi), Spec.AXIS, Spec.SHOULDER_Y)
+        c.rotate(l.rot(psi, 0f, sd), Spec.AXIS, Spec.SHOULDER_Y)
         if (abs(bs) < 1.5f) {
-            c.save()
-            if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)          // one arm sprite, mirrored for the other side
-            c.drawBitmap(arm, null, full, bp)
-            c.restore()
+            c.drawBitmap(arm, null, full, bp)                           // never flipped: the light always comes from the upper left
         } else {
             c.save()                                                    // upper arm
             c.clipRect(0f, 0f, Spec.FW, ELBOW_Y + 4f)
-            if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)
             c.drawBitmap(arm, null, full, bp)
             c.restore()
             c.save()                                                    // forearm and hand, folded at the elbow
             c.rotate(bs, Spec.AXIS, ELBOW_Y)
             c.clipRect(0f, ELBOW_Y - 3f, Spec.FW, Spec.FH)
-            if (l.side < 0f) c.scale(-1f, 1f, Spec.AXIS, 0f)
             c.drawBitmap(arm, null, full, bp)
             c.restore()
             c.save()                                                    // round elbow joint hides the seam
-            c.translate(Spec.AXIS + (if (l.side > 0f) 2f else -2f), ELBOW_Y)
+            c.translate(Spec.AXIS + 2f, ELBOW_Y)
             c.drawCircle(0f, 0f, 23f, pElbow)
             c.restore()
         }
         c.restore()
     }
 
-    private fun drawLeg(c: Canvas, l: Limb, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
+    private fun drawLeg(c: Canvas, l: Limb, sd: Float, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
         val sy = 1f - 0.6f * sitAmt
         c.save()
         c.translate(dx, -lift)
         c.scale(1f, sy, 0f, Spec.HIP_Y)
-        c.rotate(l.rot(psi), Spec.AXIS, Spec.HIP_Y)
+        c.rotate(l.rot(psi, 0f, sd), Spec.AXIS, Spec.HIP_Y)
         c.drawBitmap(legBmp, null, full, bp)
         c.drawBitmap(shoe, null, full, bp)
         c.restore()
     }
 
     /** The eye sits recessed behind the goggle glass, so it slides sideways as he turns. */
-    private fun drawEye(c: Canvas, fi: Int, mirror: Boolean, ay: Float) {
+    private fun drawEye(c: Canvas, fi: Int, turn: Float, ay: Float) {
         val hcx = Spec.HOLE_CX[fi]
         val hrx = max(1f, Spec.HOLE_RX[fi])
         val ecx = Spec.EYE_CX[fi]
@@ -1500,17 +1525,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.scale(sx, 1f)
         clipPath.reset(); clipPath.addCircle(0f, 0f, ER * 1.02f, Path.Direction.CW)
         c.clipPath(clipPath)
-        drawEyeContent(c, mirror, ay)
+        drawEyeContent(c, turn, ay)
         c.restore()
     }
 
-    private fun drawEyeContent(c: Canvas, mirror: Boolean, ay: Float) {
+    private fun drawEyeContent(c: Canvas, turn: Float, ay: Float) {
         eyeRect.set(-ER * 0.94f + 3f, -ER * 0.94f, ER * 0.94f + 3f, ER * 0.94f)
         c.drawOval(eyeRect, pSclera)
 
         // iris (cut from your picture), kept inside the eyeball; looks ahead while walking
-        var lx = if (mirror) -lookX else lookX
-        lx += min(1f, ay / 50f) * 0.55f
+        var lx = lookX
+        lx += turn * min(1f, ay / 50f) * 0.55f                  // looks where he is turned
         var ox = 0.05f * ER + lx * 0.48f * ER
         var oy = 0.03f * ER + lookY * 0.42f * ER
         val dist = hypot(ox, oy)

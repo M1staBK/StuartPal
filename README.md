@@ -39,3 +39,11 @@ then paste the printed numbers into Spec.kt (spec.json is written next to the sp
   The weights were tuned on synthetic audio; adjust `DanceBrain.audioLogit` if it is too eager or too shy on your music.
 - **Icon / widget boxes** match the visible icon / widget (`CompanionService.platformFor`). Turn on the red-box debug view to check.
 - `tools/sprite_builder/pose_preview.py` + `poses.py` render poses on a desktop to check them without building the app.
+
+### Update 2
+- **No more mirroring.** The sprites are rendered for real from -50 to +90 degrees (29 frames) with the light fixed on his upper
+  left, so turning through the front view (dancing, taunting, walking the other way) is a smooth rotation: no flip, shadows and
+  highlights never change sides. Arms are never flipped either.
+- **Climb loop fixed.** Icons too close to the top of the screen to stand on (his head would hit the screen edge) are no longer
+  climb / jump targets, there is a little head-room allowance, and a watchdog aborts any climb that takes more than 6 s and
+  leaves that icon alone for 15 s.

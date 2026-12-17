@@ -12,7 +12,9 @@ OUT = sys.argv[2] if len(sys.argv) > 2 else 'poses.png'
 FW, FH, AXIS, SHOULDER_Y, HIP_Y = 324.0, 510.0, 162.0, 262.0, 420.0
 ARM_LAT, LEG_LAT = 122.0, 40.5
 ELBOW_Y = SHOULDER_Y + 82.0
-FRAMES = 19
+FRAMES = 29
+YAW_MIN, YAW_STEP = -50.0, 5.0
+LEFT_K = 48.0 / 84.0
 S = 2.0                       # preview pixels per logical pixel (assets are 2x)
 PAD = 260                     # logical margin around the sprite frame
 
@@ -84,20 +86,17 @@ def draw_arm(canvas, base, side, e, cl, cf, bend, dx, psi):
     bs = limb_rot(side, e, cl, cf, psi, bend) - ru
     while bs > 180: bs -= 360
     while bs < -180: bs += 360
-    if side < 0: c.scale(-1, 1, AXIS, 0)
     if abs(bs) < 1.5:
         blit(canvas, arm, c)
         return
     # mirror is applied to the bitmap only, so the bend rotation lives in the un-mirrored frame (as in the app)
     c2 = base.copy(); c2.translate(dx, 0); c2.rotate(ru, AXIS, SHOULDER_Y)
     up = c2.copy()
-    if side < 0: up.scale(-1, 1, AXIS, 0)
     blit(canvas, arm, up, clip=(0, 0, FW, ELBOW_Y + 4))
     fo = c2.copy(); fo.rotate(bs, AXIS, ELBOW_Y)
-    if side < 0: fo.scale(-1, 1, AXIS, 0)
     blit(canvas, arm, fo, clip=(0, ELBOW_Y - 3, FW, FH))
     cap = c2.copy(); cap.rotate(bs * 0.5, AXIS, ELBOW_Y)
-    disc(canvas, cap, AXIS + (2 if side > 0 else -2), ELBOW_Y, 23.0, ELB)
+    disc(canvas, cap, AXIS + 2, ELBOW_Y, 23.0, ELB)
 
 
 def draw_leg(canvas, base, side, e, cl, cf, dx, lift, psi, fi):
@@ -108,21 +107,24 @@ def draw_leg(canvas, base, side, e, cl, cf, dx, lift, psi, fi):
 def render(pose):
     yaw, armA, armB, legA, legB, rock = pose[:6]
     lift = pose[6] if len(pose) > 6 else (0, 0)
-    ay = min(abs(yaw), 89.9); psi = math.radians(ay); cs = math.cos(psi)
-    mirror = yaw < 0
-    fi = int(round(ay / 90 * (FRAMES - 1)))
+    flip = yaw < 0
+    ay = min(abs(yaw), 89.9)
+    sprite_yaw = -ay * LEFT_K if flip else ay                 # real left-turning sprites, no mirroring
+    fi = int(round((sprite_yaw - YAW_MIN) / YAW_STEP)); fi = max(0, min(FRAMES - 1, fi))
+    psi = math.radians(-ay if flip else ay); cs = math.cos(psi)
     W = int((FW + 2 * PAD) * S); H = int((FH + 2 * PAD) * S)
     canvas = np.zeros((H, W, 4), np.float32); canvas[..., :3] = 0.12; canvas[..., 3] = 1
     base = M()
-    if mirror: base.scale(-1, 1, AXIS, 0)
     draw_leg(canvas, base, +1, *legB[:3], +LEG_LAT * cs, lift[1], psi, fi)
     draw_leg(canvas, base, -1, *legA[:3], -LEG_LAT * cs, lift[0], psi, fi)
     b = base.copy(); b.rotate(rock, AXIS, HIP_Y)
     near_front = ay >= 22
-    draw_arm(canvas, b, +1, *armB, +ARM_LAT * cs, psi)
-    if not near_front: draw_arm(canvas, b, -1, *armA, -ARM_LAT * cs, psi)
+    far, near = (armA, armB) if flip else (armB, armA)
+    far_sd = -1 if flip else 1
+    draw_arm(canvas, b, far_sd, *far, far_sd * ARM_LAT * cs, psi)
+    if not near_front: draw_arm(canvas, b, -far_sd, *near, -far_sd * ARM_LAT * cs, psi)
     blit(canvas, under[fi], b); blit(canvas, body[fi], b)
-    if near_front: draw_arm(canvas, b, -1, *armA, -ARM_LAT * cs, psi)
+    if near_front: draw_arm(canvas, b, -far_sd, *near, -far_sd * ARM_LAT * cs, psi)
     return (np.clip(canvas[..., :3], 0, 1) * 255).astype(np.uint8)
 
 
