@@ -12,8 +12,8 @@ OUT = sys.argv[2] if len(sys.argv) > 2 else 'poses.png'
 FW, FH, AXIS, SHOULDER_Y, HIP_Y = 324.0, 510.0, 162.0, 262.0, 420.0
 ARM_LAT, LEG_LAT = 122.0, 40.5
 ELBOW_Y = SHOULDER_Y + 82.0
-FRAMES = 29
-YAW_MIN, YAW_STEP = -50.0, 5.0
+YAWS = [-50.0 + 5.0 * i for i in range(29)] + [100.0 + 10.0 * i for i in range(9)]
+FRAMES = len(YAWS)
 LEFT_K = 48.0 / 84.0
 S = 2.0                       # preview pixels per logical pixel (assets are 2x)
 PAD = 260                     # logical margin around the sprite frame
@@ -143,10 +143,11 @@ def draw_leg(canvas, base, side, e, cl, cf, dx, lift, psi, fi):
 def render(pose):
     yaw, armA, armB, legA, legB, rock = pose[:6]
     lift = pose[6] if len(pose) > 6 else (0, 0)
+    over_arms = pose[7] if len(pose) > 7 else False              # hands on his face: both arms are drawn in front of the body
     flip = yaw < 0
-    ay = min(abs(yaw), 89.9)
+    ay = min(abs(yaw), 180.0)
     sprite_yaw = -ay * LEFT_K if flip else ay                 # real left-turning sprites, no mirroring
-    fi = int(round((sprite_yaw - YAW_MIN) / YAW_STEP)); fi = max(0, min(FRAMES - 1, fi))
+    fi = min(range(FRAMES), key=lambda i: abs(YAWS[i] - sprite_yaw))
     psi = math.radians(-ay if flip else ay); cs = math.cos(psi)
     W = int((FW + 2 * PAD) * S); H = int((FH + 2 * PAD) * S)
     canvas = np.zeros((H, W, 4), np.float32); canvas[..., :3] = 0.12; canvas[..., 3] = 1
@@ -155,12 +156,15 @@ def render(pose):
     draw_leg(canvas, base, -1, *legA[:3], -LEG_LAT * cs, lift[0], psi, fi)
     b = base.copy(); b.rotate(rock, AXIS, HIP_Y)
     near_front = ay >= 22
+    from_behind = ay > 110                                    # seen from behind: both arms are on our side of the body
     far, near = (armA, armB) if flip else (armB, armA)
     far_sd = -1 if flip else 1
     fl = lambda a: a[4] if len(a) > 4 else 0.0
-    draw_arm(canvas, b, far_sd, *far[:4], far_sd * ARM_LAT * cs, psi, fl(far))
-    if not near_front: draw_arm(canvas, b, -far_sd, *near[:4], -far_sd * ARM_LAT * cs, psi, fl(near))
+    if not over_arms: draw_arm(canvas, b, far_sd, *far[:4], far_sd * ARM_LAT * cs, psi, fl(far))
+    if not near_front and not from_behind and not over_arms: draw_arm(canvas, b, -far_sd, *near[:4], -far_sd * ARM_LAT * cs, psi, fl(near))
     blit(canvas, under[fi], b); blit(canvas, body[fi], b)
+    if over_arms: draw_arm(canvas, b, far_sd, *far[:4], far_sd * ARM_LAT * cs, psi, fl(far)); draw_arm(canvas, b, -far_sd, *near[:4], -far_sd * ARM_LAT * cs, psi, fl(near))
+    elif from_behind: draw_arm(canvas, b, far_sd, *far[:4], far_sd * ARM_LAT * cs, psi, fl(far))
     if near_front: draw_arm(canvas, b, -far_sd, *near[:4], -far_sd * ARM_LAT * cs, psi, fl(near))
     return (np.clip(canvas[..., :3], 0, 1) * 255).astype(np.uint8)
 

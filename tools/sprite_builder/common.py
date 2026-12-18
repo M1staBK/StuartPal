@@ -16,9 +16,9 @@ Y_TOP, DOME_B, DOME_N = 24.0, 96.0, 2.3
 Y_BOT, BOT_B, BOT_N = 452.0, 74.0, 2.5
 RI, RO, TUBE_H, EYE_DEPTH = 58.8, 69.0, 19.0, 9.0
 HOLE_X0 = X0 - 41.8            # goggle centre x at yaw 0
-YAW_MIN, YAW_MAX, YAW_STEP = -50.0, 90.0, 5.0   # real turn-around frames both ways (no mirroring: the light stays on his upper left)
-FRAMES = int(round((YAW_MAX - YAW_MIN) / YAW_STEP)) + 1
-YAWS = [YAW_MIN + YAW_STEP * i for i in range(FRAMES)]
+# real turn-around frames (no mirroring: the light stays on his upper left): -50..90 every 5 degrees, then round to his back every 10
+YAWS = [-50.0 + 5.0 * i for i in range(29)] + [100.0 + 10.0 * i for i in range(9)]
+FRAMES = len(YAWS)
 ARM_Y = 262.0                  # shoulder joint
 LIGHT = np.array([-0.55, -0.50, 0.67], np.float32)
 LIGHT /= np.linalg.norm(LIGHT)

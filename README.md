@@ -54,3 +54,24 @@ then paste the printed numbers into Spec.kt (spec.json is written next to the sp
   the hand trails behind the arm and wobbles into place, his own acceleration shoves the hands (start walking: they swing back),
   and landing flings them out. Tune the feel with the `ARM_*`, `FORE_*`, `LAG_*` constants in `Limb`, the `3f` push gain in `animate()`, and `380f` fling in `land()`.
 - **Arm sprite**: slimmer, tapered, matte (same upper-left light as the body), no pipe seam at the wrist, softer glove.
+
+### Update 4: jump height
+- Every jump is now sized from his own height (`jumpV(h)`): a hop is exactly his height at any size (it was a fixed 174 dp before:
+  2.7x his height at 64 dp). Chasing your finger is capped at his height, the bonk pop-up is smaller, and platform jumps only go
+  to ledges up to 0.65 of his height (`jumpMax`); anything higher he walks round to the side of and climbs.
+- The sprite set now also includes back-view frames (`Spec.YAWS`, 38 frames) for the coming couch / popcorn mode.
+
+### Update 5: personality, tantrums, antics, couch
+- **New moods** (`Mood.SAD/CRYING/FURIOUS/LAUGHING/MUNCHING`): crying (tears streaming, sobbing, rubbing his eye, wailing), tantrums
+  (red face, stomping, pounding fists, steam, screen-shake), laughing, chewing. Face previews: `tools/sprite_builder/face_preview.py`.
+- **Personality** (`moody` setting): he cries if nobody touches him for ~5 minutes, throws a tantrum if bonked too often, may cry after
+  a big fall, and messes around now and then: banana (nibbles it, throws the peel), peekaboo, turns his back and wiggles his bottom,
+  knocks on the glass from the inside, sneezes, gets hiccups. Tapping him while he cries comforts him (hearts).
+- **Minion gibberish speech bubbles** (`speech` setting): Bello! Banana! Poopaye! Tulaliloo! Papoy! Kampai! ...
+- **12 dance moves** (was 6): + Y.M.C.A., chicken dance, robot, booty shake (back to you), rock out, noodle flail. The AI picks them by tempo.
+- **Watch mode**: he drops a couch in, sits back to you with a bucket of popcorn and watches the screen (eats popcorn, laughs, gasps,
+  cheers, throws popcorn, dozes, turns round to look at you). Start it from the settings screen, or switch on "Watch videos with me
+  automatically" (a video app in front with sound playing). Tap him to make him look round; drag him off to end it.
+  Back-view sprites (`Spec.YAWS`: 38 frames incl. 100..180 degrees) and props (`tools/sprite_builder/props.py`) were added for it.
+- Jump height fix (Update 4) is included.
+- Preview tools: `pose_preview.py` + `poses.py` (poses), `face_preview.py` (faces), `watch_preview.py` (couch scene).

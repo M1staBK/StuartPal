@@ -46,6 +46,16 @@ class DanceBrain {
         "tv.twitch.android.app", "com.amazon.avod.thirdpartyclient",
     )
 
+    private val videoApps = setOf(
+        "com.google.android.youtube", "com.netflix.mediaclient", "in.startv.hotstar", "com.amazon.avod.thirdpartyclient",
+        "com.mxtech.videoplayer.ad", "org.videolan.vlc", "com.jio.media.ondemand", "com.sonyliv", "com.graymatrix.did",
+        "tv.twitch.android.app",
+    )
+
+    /** Is a video app in front with sound playing (so he can sit down and watch it with you)? */
+    fun looksLikeVideo(kind: MusicSense.Kind, fgPkg: String?): Boolean =
+        fgPkg != null && fgPkg in videoApps && kind != MusicSense.Kind.SYSTEM && kind != MusicSense.Kind.GAME
+
     /** Logit contribution of the sound itself. */
     private fun audioLogit(f: MusicSense.Feat): Float {
         if (f.level < 0.3f) return -2f                                   // basically silent

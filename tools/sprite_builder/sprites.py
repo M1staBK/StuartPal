@@ -354,15 +354,14 @@ object Spec {
     const val MOUTH_Y = %.1ff
     const val SEAT_DROP = 62f          // sitting: his bottom rests on the edge, legs dangle
     const val ASSET_SCALE = 2          // assets are drawn at 2x the logical size
-    const val FRAMES = %d              // turn-around frames: real rotation, one every %.0f degrees
-    const val YAW_MIN = %.1ff           // sprite angle of the first frame (negative = turned to his left, shown on the picture's left)
-    const val YAW_STEP = %.1ff
+    const val FRAMES = %d              // turn-around frames: real rotation (negative = turned to his left, 180 = his back)
+    val YAWS = floatArrayOf(%s)
 %s
 %s
 %s
 %s
 %s
 }
-''' % (LW, LH, HY, ARM_Y, HIP_Y, ARM_LAT, LEG_LAT, X0, MOUTH_Y, FRAMES, YAW_STEP, YAW_MIN, YAW_STEP,
+''' % (LW, LH, HY, ARM_Y, HIP_Y, ARM_LAT, LEG_LAT, X0, MOUTH_Y, FRAMES, ', '.join('%.1ff' % v for v in YAWS),
        arr('HOLE_CX'), arr('HOLE_RX'), arr('EYE_CX'), arr('MOUTH_CX'), arr('MOUTH_SC'))
     open(f'{OUTDIR}/Spec.kt', 'w').write(kt)

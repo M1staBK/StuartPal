@@ -54,6 +54,11 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         /** For the settings screen: how many things he can currently see to stand on, and whether music is detected. */
         @Volatile var platCount = 0
         @Volatile var musicState = "off"
+        /** Watch-the-screen mode (couch + popcorn): switched on from the settings screen, or automatically while a video plays. */
+        @Volatile var watchManual = false
+        @Volatile var watchSnoozeUntil = 0L
+        /** The view calls this when he was pulled off the couch (dragged, knocked over...): stop watching for a while. */
+        fun onWatchLeft() { watchManual = false; watchSnoozeUntil = SystemClock.uptimeMillis() + 90_000L }
     }
 
     private lateinit var wm: WindowManager
@@ -76,6 +81,9 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private val brain = DanceBrain()
     private var danceNow = false
     private var forceDanceUntil = 0L
+    private var videoTicks = 0
+    private var notVideoTicks = 0
+    private var autoWatch = false
     private val music by lazy { MusicSense(this) { s -> handler.post { view?.onBeat(s) } } }
     private val prefs get() = getSharedPreferences("pal", MODE_PRIVATE)
 
@@ -181,6 +189,12 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     fun dropIn() { view?.dropIn() }
     fun testTaunt() { view?.taunt() }
     fun testDance() { forceDanceUntil = SystemClock.uptimeMillis() + 15_000L }
+    fun testAction(name: String) { view?.perform(name) }
+    fun watchTogether(on: Boolean) {
+        watchManual = on
+        watchSnoozeUntil = if (on) 0L else SystemClock.uptimeMillis() + 90_000L
+        view?.setWatch(on)
+    }
 
     /** Music on => dance. Starts after ~1.5 s of music and stops ~3 s after it ends, so track gaps don't make him flicker. */
     private fun updateMusic() {
@@ -204,6 +218,15 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         }
         val tempo = if (sync) music.bpm else if (brain.tempo > 0f) brain.tempo else music.bpm
         view?.setMusic(danceNow, sync, tempo, brain.energy)
+
+        // watching a video together: the couch comes out (never while he is dancing to music)
+        val videoLike = playing && !danceNow && (kind == MusicSense.Kind.VIDEO || brain.looksLikeVideo(kind, currentPkg))
+        if (videoLike) { videoTicks++; notVideoTicks = 0 } else { notVideoTicks++; videoTicks = 0 }
+        if (videoTicks >= 4) autoWatch = true else if (notVideoTicks >= 8) autoWatch = false
+        val wantWatch = screenOn && (watchManual ||
+            (autoWatch && prefs.getBoolean("watchAuto", false) && SystemClock.uptimeMillis() > watchSnoozeUntil))
+        view?.setWatch(wantWatch)
+        view?.setPersonality(prefs.getBoolean("moody", true), prefs.getBoolean("speech", true))
     }
     fun recalibrate() { applyBounds(true) }
 
