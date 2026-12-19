@@ -1,9 +1,7 @@
 package com.stuartpal
 
 import android.app.Activity
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.provider.Settings
@@ -54,31 +52,6 @@ class MainActivity : Activity() {
 
         root.addView(sw("Home screen: gravity, walking, climbing icons", "homePhysics", true))
         root.addView(sw("Gravity in every app too (otherwise he stays where you put him)", "roamAll", false))
-        if (prefs.getBoolean("beatSync", true) && !prefs.getBoolean("askedMic", false) &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
-            prefs.edit().putBoolean("askedMic", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
-        }
-        root.addView(sw("Dance when music is playing (he works out what is music: not podcasts, calls or talking videos)", "dance", true))
-        root.addView(sw("Smart dance AI + dance to the beat (needs microphone permission, nothing is recorded)", "beatSync", true).apply {
-            setOnCheckedChangeListener { _, on ->
-                prefs.edit().putBoolean("beatSync", on).apply()
-                if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
-                }
-            }
-        })
-        root.addView(button("Test: make him dance for 15 s") { CompanionService.instance?.testDance() })
-        root.addView(button("Test: make him stick his tongue out") { CompanionService.instance?.testTaunt() })
-        root.addView(button("Test: make him cry") { CompanionService.instance?.testAction("cry") })
-        root.addView(button("Test: make him throw a tantrum") { CompanionService.instance?.testAction("tantrum") })
-        root.addView(button("Test: silly antics (banana, peekaboo, bum wiggle, sneeze...)") { CompanionService.instance?.testAction("silly") })
-        root.addView(button("Watch the screen together (couch + popcorn)") { CompanionService.instance?.watchTogether(true) })
-        root.addView(button("Stop watching") { CompanionService.instance?.watchTogether(false) })
-        root.addView(sw("Watch videos with me automatically (he sits on a couch with popcorn while a video plays)", "watchAuto", false))
-        root.addView(sw("Mood swings and mischief (cries when lonely, tantrums when bonked too much, silly antics)", "moody", true))
-        root.addView(sw("Minion gibberish speech bubbles (Bello! Banana! Poopaye!)", "speech", true))
 
         val sizeLabel = label("", 14f, Color.WHITE)
         val cur = prefs.getInt("size", 64)
@@ -108,6 +81,11 @@ class MainActivity : Activity() {
         camText()
         root.addView(camBtn)
 
+        root.addView(sw("Watch mode: couch + popcorn when a video app is open", "watchMode", true))
+        root.addView(button("Movie time! (test, 1 minute)") { CompanionService.instance?.movieTime() })
+        root.addView(button("Make him cry (test)") { CompanionService.instance?.cryNow() })
+        root.addView(button("Turn him evil (test)") { CompanionService.instance?.evilNow() })
+
         root.addView(button("Show him") { CompanionService.instance?.setActive(true); refresh() })
         root.addView(button("Hide him") { CompanionService.instance?.setActive(false); refresh() })
         root.addView(button("Drop him in from the top") { CompanionService.instance?.dropIn() })
@@ -115,11 +93,6 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#14161C")); addView(root)
         })
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        refresh()
     }
 
     override fun onResume() {
@@ -132,9 +105,6 @@ class MainActivity : Activity() {
             ?.contains("$packageName/") == true
         val on = if (enabled) "✓ on" else "✗ off"
         val shown = getSharedPreferences("pal", MODE_PRIVATE).getBoolean("active", true)
-        val svc = CompanionService.instance
-        val things = if (svc != null) "\nHe can see ${CompanionService.platCount} icons/widgets to stand on (go to the home screen to update)" +
-            "\nMusic: ${CompanionService.musicState}" else ""
-        status.text = "Accessibility service: $on     Buddy: " + (if (shown) "visible" else "hidden") + things
+        status.text = "Accessibility service: $on     Buddy: " + if (shown) "visible" else "hidden"
     }
 }

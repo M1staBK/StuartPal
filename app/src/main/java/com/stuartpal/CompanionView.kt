@@ -4,15 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -26,7 +23,6 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -44,91 +40,6 @@ private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t.coerceIn(0f, 1f
 private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 private fun rad(d: Float) = d * PI_F / 180f
 
-private const val COUCH_W = 600f         // logical size of the couch sprite
-private const val COUCH_H = 215f
-private const val COUCH_TOP = 282f          // body-sprite y of the top of the couch's backrest
-private const val BUCKET_X = 558f           // popcorn bucket position on the couch sprite
-private const val BUCKET_BOTTOM = 44f
-private const val P_TEAR = 0
-private const val P_KERNEL = 1
-private const val P_STEAM = 2
-private const val P_HEART = 3
-private const val P_PEEL = 4
-private const val P_RING = 5
-private const val P_SPARK = 6
-
-private class Part {
-    var type = -1
-    var x = 0f; var y = 0f; var vx = 0f; var vy = 0f
-    var life = 0f; var max = 1f; var size = 1f; var rot = 0f; var vr = 0f
-}
-
-private const val MESH_W = 1
-private const val MESH_H = 51            // 510 / 51 = a mesh row every 10 sprite pixels
-
-private fun wrapDeg(a: Float): Float {
-    var x = a
-    while (x > 180f) x -= 360f
-    while (x < -180f) x += 360f
-    return x
-}
-
-/** One arm or leg. side = -1: the one on the picture's left, +1: picture's right. */
-private class Limb(val side: Float) {
-    var e = 5f      // how far it is lifted away from hanging straight down (degrees)
-    var cl = 1f     // how much of that lift goes sideways ...
-    var cf = 0f     // ... and how much forwards (turned into screen angle using the yaw)
-    var b = 0f      // elbow bend (arms only): extra lift of the forearm on top of [e], in the same plane
-    fun set(te: Float, tcl: Float, tcf: Float, k: Float, tb: Float = 0f) {
-        e = lerp(e, te, k); cl = lerp(cl, tcl, k); cf = lerp(cf, tcf, k); b = lerp(b, tb, k)
-    }
-
-    // ---- soft, rubbery arm physics (arms only) ----
-    private var ve = 0f; private var vcl = 0f; private var vcf = 0f; private var vb = 0f
-    var lag = 0f            // a slower copy of the arm's screen angle: the hand trails behind it, then catches up with a wobble
-    var lagV = 0f
-
-    /** Move towards a pose like a spring: it overshoots a little and settles, the forearm even looser than the upper arm. */
-    fun drive(te: Float, tcl: Float, tcf: Float, tb: Float, dt: Float) {
-        val h = min(dt, 0.033f)
-        ve += (ARM_W2 * (te - e) - ARM_D * ve) * h; e += ve * h
-        vcl += (ARM_W2 * (tcl - cl) - ARM_D * 1.3f * vcl) * h; cl += vcl * h
-        vcf += (ARM_W2 * (tcf - cf) - ARM_D * 1.3f * vcf) * h; cf += vcf * h
-        vb += (FORE_W2 * (tb - b) - FORE_D * vb) * h; b += vb * h
-    }
-
-    /** [target] = where the arm points on screen now; [push] = how hard the body's own acceleration shoves the hand (deg/s^2). */
-    fun stepLag(target: Float, dt: Float, push: Float) {
-        val h = min(dt, 0.033f)
-        val err = wrapDeg(target - lag)
-        lagV += (LAG_W2 * err - LAG_D * lagV + push) * h
-        lag = wrapDeg(lag + lagV * h)
-    }
-
-    /** How far the hand trails the arm (degrees, negative = behind a clockwise swing), limited so it never folds over itself. */
-    fun flop(target: Float): Float = wrapDeg(lag - target).coerceIn(-70f, 70f)
-
-    fun kick(v: Float) { lagV += v }
-
-    private companion object {
-        const val ARM_W2 = 22f * 22f
-        const val ARM_D = 2f * 0.62f * 22f
-        const val FORE_W2 = 18f * 18f
-        const val FORE_D = 2f * 0.42f * 18f
-        const val LAG_W2 = 15f * 15f
-        const val LAG_D = 2f * 0.36f * 15f
-    }
-    /** [sd] is the side of the picture this limb is drawn on (it swaps when he faces left); [psi] is signed: negative = turned to his left. */
-    fun rot(psi: Float, extra: Float = 0f, sd: Float = side): Float {
-        val er = rad(e + extra)
-        val x = sin(er) * (sd * cl * cos(psi) + cf * sin(psi))
-        val y = cos(er)
-        return atan2(-x, y) * 180f / PI_F
-    }
-    /** How far the forearm is turned against the upper arm on screen (degrees). */
-    fun bendScreen(psi: Float, sd: Float = side): Float = wrapDeg(rot(psi, b, sd) - rot(psi, 0f, sd))
-}
-
 /**
  * The buddy. The overlay WINDOW is small and the simulation moves it around.
  *  - physics = true  (home screen): gravity, walking, climbing icons, jumping between them.
@@ -143,9 +54,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
     var host: Host? = null
 
-    enum class S { IDLE, WALK, RUN, WAVE, LOOK, SIT, SLEEP, WAKE, DRAGGED, FLY, FALLEN, GETUP, FOLLOW, CLIMB, PERCH, SNAP, DANCE, TAUNT, CRY, TANTRUM, WATCH, BIT }
-    enum class Mood { HAPPY, CURIOUS, SCARED, DIZZY, SLEEPY, ANGRY, OUCH, SILLY, SAD, CRYING, FURIOUS, LAUGHING, MUNCHING }
-    private enum class Bit { BANANA, PEEKABOO, BUM, TAPGLASS, SNEEZE, HICCUP }
+    enum class S { IDLE, WALK, RUN, WAVE, LOOK, SIT, SLEEP, WAKE, DRAGGED, FLY, FALLEN, GETUP, FOLLOW, CLIMB, PERCH, SNAP, WATCH, TRANSFORM, RESTORE }
+    enum class Mood { HAPPY, CURIOUS, SCARED, DIZZY, SLEEPY, ANGRY, OUCH, LAUGH, CRY, EVIL }
     private enum class T { NONE, PENDING, DRAG, FOLLOW }
 
     // ---- size / units --------------------------------------------------------------------------------
@@ -156,13 +66,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val halfW = bodyH * 0.26f
     private val k = bodyH / Spec.FH
     private val G = 2600f * d
-    /** Launch speed that carries his feet up [h] pixels. Every jump is sized from his own height, so he jumps the same number of body-heights at any size. */
-    private fun jumpV(h: Float) = sqrt(2f * G * h)
-    private val jumpMax = bodyH * 0.65f        // highest ledge he jumps onto; anything higher he climbs
     private val winFull = (bodyH + ring * 2).toInt()
-    // One window size outside the physics mode, so the window never has to change size while he is moving
-    // (a resize lands a frame late and used to flash a mis-placed or clipped sprite).
-    private val winSmall = (bodyH * 1.5f).toInt()
+    private val winPin = (bodyH * 1.2f).toInt()
+    private val winDrag = (bodyH * 1.5f).toInt()
+    private val winWatch = (bodyH * 1.3f).toInt()
 
     // ---- world -----------------------------------------------------------------------------------------
     private var screenW = 1080
@@ -177,8 +84,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var physics = true
     private var touchThrough = false
     private var onCamera = false
-    /** True when he must not move by himself: inside an app, or sitting on the camera. */
-    private val pinned: Boolean get() = !physics || onCamera
 
     // ---- simulation state -------------------------------------------------------------------------------
     private var cx = 0f
@@ -195,9 +100,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var t = 0f
     private var grounded = false
     private var squash = 0f
-    private var prevArmCx = 0f
-    private var armVx = 0f
-    private var prevArmVx = 0f
     private var squashV = 0f
     private var softLand = false
     private var edgeChecked = false
@@ -221,9 +123,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var climbP: RectF? = null
     private var climbDir = 1
     private var climbPhase = 0
-    private var climbT = 0f
-    private var climbBan = RectF()
-    private var climbBanUntil = 0L
     private var mantleT = 0f
 
     // snap (hop onto the camera)
@@ -232,7 +131,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var snapX1 = 0f
     private var snapY1 = 0f
     private var snapT = 0f
-    private var snapPlat: RectF? = null     // set when the hop ends on an icon / widget instead of the camera
 
     // touch
     private var touch = T.NONE
@@ -283,57 +181,23 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var mouthS = 0.4f           // -1 frown .. +1 smile
     private var mouthO = 0.1f           // 0 closed .. 1 wide open
     private var mouthW = 1f
-    private var tongue = 0f             // 0 tongue in .. 1 stuck right out (bleh!)
+    private var tongueUp = 0f
 
-    // music / dancing
-    private var music = false
-    private var beatSync = false
-    private var bpm = 118f
-    private var beatPulse = 0f
-    private var beatClock = 0f
-    private var danceHold = 0f          // after a poke or a pick-up he stops dancing for a moment
-    // ---- personality: moods, silly bits, couch and popcorn ----
-    private var bit = Bit.BANANA
-    private var bitFlag = 0                 // which one-off things of the current silly bit have already happened
-    private var lonely = 0f                 // seconds since anyone touched him: too long and he cries
-    private var moody = true                // mood swings and mischief on/off (settings)
-    private var speech = true               // gibberish speech bubbles on/off (settings)
-    private var watchWanted = false
-    private var watchCx = 0f
-    private var couchAmt = 0f               // 0..1 how far the couch has dropped in
-    private var watchAct = 0                // 0 popcorn, 1 laugh, 2 gasp, 3 cheer, 4 look back at you, 5 throw popcorn, 6 doze
-    private var watchActT = 0f
-    private var watchNext = 3f
-    private var chewT = 0f
-    private var shakeX = 0f
-    private var shakeY = 0f
-    private var flush = 0f                  // 0..1 red-faced
-    private var tint = 0                    // which colour filter the body is drawn with (see tintF)
-    private var zoom = 0f                   // leaning in to the glass
-    private var bananaAmt = 0f              // 0..1 banana in his hand
-    private var armsOver = false            // hands on his face: arms are drawn in front of the body
-    private var bubble = ""
-    private var bubbleT = 0f
-    private var bubbleDur = 1f
-    private var quietLeave = false
-    private var prevCyc = 0f
-    private var pulse = 0f                  // a quick 0..1 pulse for hiccups and knocks
-    private var lastHoleCx = Spec.AXIS
-    private var lastHoleRx = 20f
-    private var stompT = 0f
-    private var steamT = 0f
-    private var tearT = 0f
-    private var danceEnergy = 0.6f      // 0..1 how lively the music is (from the dance AI): scales how big the moves are
-    private var danceAmp = 0.8f
-    // 0 pump, 1 disco, 2 twist, 3 jump, 4 sway, 5 cha-cha, 6 Y.M.C.A., 7 chicken, 8 robot, 9 booty shake (back to you), 10 rock out, 11 noodle flail
-    private val poolSlow = intArrayOf(4, 1, 5, 11, 2, 9)
-    private val poolMid = intArrayOf(0, 6, 1, 8, 2, 5, 10, 4, 7, 9)
-    private val poolFast = intArrayOf(0, 3, 7, 10, 3, 11, 2, 1, 9, 6)
-    private val danceOk = setOf(S.IDLE, S.WALK, S.RUN, S.WAVE, S.LOOK, S.SIT, S.PERCH, S.SLEEP, S.DANCE)
+    // evil (purple) form, watching + popcorn
+    private var evilPhase = 0           // 0 normal, 1 transforming, 2 evil, 3 changing back
+    private var evilAmt = 0f
+    private var evilVis = 0f
+    private var evilT = 0f
+    private var evilDur = 18f
+    private var watching = false
+    private var forceWatchUntil = 0L
+    private var watchSub = 0            // 0 munching, 1 laughing, 2 gasping, 3 crying
+    private var watchT = 3f
+    private var pendingSub = -1
+    private var couchAmt = 0f
+    private val mouthPainter = MouthPainter()
+    private val props = Props()
 
-    private var sizeSkip = 0
-    private var subX = 0f
-    private var subY = 0f
     private var lastX = Int.MIN_VALUE
     private var lastY = Int.MIN_VALUE
     private var lastSide = 0
@@ -342,94 +206,19 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val handler = Handler(Looper.getMainLooper())
 
     // ---- bitmaps -----------------------------------------------------------------------------------------------
-    /** A prop sprite (shipped at 2x of its logical width [lw]) shrunk once to just above the size it is drawn at. */
-    private fun prop(name: String, lw: Float): Bitmap {
-        val src = ctx.assets.open(name).use { BitmapFactory.decodeStream(it) }
-        val want = max(8, (lw * k * 1.15f).roundToInt())
-        var cur = src
-        if (want >= cur.width) return cur
-        while (cur.width / 2 >= want) {
-            val n = Bitmap.createScaledBitmap(cur, cur.width / 2, cur.height / 2, true)
-            if (cur !== src) cur.recycle()
-            cur = n
-        }
-        if (cur.width > want * 1.02f) {
-            val h = max(8, (cur.height * want.toFloat() / cur.width).roundToInt())
-            val n = Bitmap.createScaledBitmap(cur, want, h, true)
-            if (cur !== src) cur.recycle()
-            cur = n
-        }
-        if (cur !== src) src.recycle()
-        return cur
-    }
-
-    private fun bmp(name: String): Bitmap =
-        prescale(ctx.assets.open(name).use { BitmapFactory.decodeStream(it) })
-
-    /**
-     * The sprites ship at 2x. Drawing a big bitmap much smaller than it is makes Android skip pixels (shimmer and
-     * jagged edges), so shrink it once, in halving steps, to just above the size it is really drawn at.
-     */
-    private fun prescale(src: Bitmap): Bitmap {
-        val want = max(8, (Spec.FW * k * 1.15f).roundToInt())
-        if (want >= src.width) return src
-        var cur = src
-        while (cur.width / 2 >= want) {
-            val n = Bitmap.createScaledBitmap(cur, cur.width / 2, cur.height / 2, true)
-            if (cur !== src) cur.recycle()
-            cur = n
-        }
-        if (cur.width > want * 1.02f) {
-            val h = max(8, (cur.height * want.toFloat() / cur.width).roundToInt())
-            val n = Bitmap.createScaledBitmap(cur, want, h, true)
-            if (cur !== src) cur.recycle()
-            cur = n
-        }
-        if (cur !== src) src.recycle()
-        return cur
-    }
-    // Loaded on a background thread (there are 19 turn-around frames now); he simply isn't drawn for the first moment.
-    private val bBody = arrayOfNulls<Bitmap>(Spec.FRAMES)
-    private val bUnder = arrayOfNulls<Bitmap>(Spec.FRAMES)    // opaque filler under the body: nothing can shine through him
-    private val bShoe = arrayOfNulls<Bitmap>(Spec.FRAMES)
-    @Volatile private var bLeg: Bitmap? = null
-    @Volatile private var bArm: Bitmap? = null
-    @Volatile private var bIris: Bitmap? = null
-    @Volatile private var bCouch: Bitmap? = null
-    @Volatile private var bBucket: Bitmap? = null
-    @Volatile private var bBanana: Bitmap? = null
-    @Volatile private var bPeel: Bitmap? = null
-    @Volatile private var bKernel: Bitmap? = null
-    @Volatile private var ready = false
-    private var loading = false
-
-    private fun loadAll() {
-        if (loading) return
-        loading = true
-        Thread {
-            try {
-                for (i in 0 until Spec.FRAMES) {
-                    bBody[i] = bmp("body_$i.png")
-                    bUnder[i] = bmp("under_$i.png")
-                    bShoe[i] = bmp("shoe_$i.png")
-                }
-                bLeg = bmp("legbody.png")
-                bArm = bmp("arm.png")
-                bIris = bmp("iris.png")
-                try {                       // props are optional: if one is missing he just doesn't have it
-                    bCouch = prop("couch_back.png", COUCH_W)
-                    bBucket = prop("bucket.png", 96f)
-                    bBanana = prop("banana.png", 120f)
-                    bPeel = prop("peel.png", 120f)
-                    bKernel = prop("kernel.png", 28f)
-                } catch (_: Throwable) {
-                }
-                ready = true
-            } catch (_: Throwable) {
-            }
-            postInvalidate()
-        }.start()
-    }
+    private fun bmp(name: String): Bitmap = ctx.assets.open(name).use { BitmapFactory.decodeStream(it) }
+    private val bBody = Array(Spec.FRAMES) { bmp("body_$it.png") }
+    private val bShoe = Array(Spec.FRAMES) { bmp("shoe_$it.png") }
+    private val bBodyP = Array(Spec.FRAMES) { bmp("body_${it}_p.png") }
+    private val bLeg = bmp("legbody.png")
+    private val bLegP = bmp("legbody_p.png")
+    private val bArmUp = bmp("arm_up.png")
+    private val bArmUpP = bmp("arm_up_p.png")
+    private val bArmFo = bmp("arm_fo.png")
+    private val bArmFoP = bmp("arm_fo_p.png")
+    private val bHair = bmp("hair.png")
+    private val bCouch = bmp("couch.png")
+    private val bIris = bmp("iris.png")
     private val full = RectF(0f, 0f, Spec.FW, Spec.FH)
     private val bp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
@@ -482,40 +271,20 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
             idleT = 0f
         } else {                                // back on the home screen: gravity returns, gently
-            if (!onCamera && (state == S.PERCH || state == S.SLEEP || state == S.WAVE || state == S.LOOK)) {
+            if (state == S.PERCH || state == S.SLEEP || state == S.WAVE || state == S.LOOK) {
                 softLand = true; av = 0f; setState(S.FLY)
             }
         }
     }
 
-    /** Music state from the service. [sync] = real beats are arriving through [onBeat]; otherwise he keeps his own tempo. */
-    fun setMusic(on: Boolean, sync: Boolean, tempo: Float, energy: Float = 0.6f) {
-        music = on
-        beatSync = sync && on
-        if (tempo in 70f..190f) bpm = lerp(bpm, tempo, 0.4f)
-        danceEnergy = energy.coerceIn(0f, 1f)
-    }
-
-    /** A beat was detected in the music: pop to it and nudge his beat clock into line. */
-    fun onBeat(strength: Float) {
-        if (!music) return
-        beatPulse = max(beatPulse, 0.55f + 0.45f * strength.coerceIn(0f, 1f))
-        beatClock += (Math.round(beatClock) - beatClock) * 0.35f
-        if (state == S.DANCE) { squash = -0.07f; squashV = 0f }
-    }
-
-    /** Sticks his tongue out and mocks you (also used for the test button). */
-    fun taunt() {
-        if (state in danceOk || state == S.FOLLOW || state == S.GETUP) {
-            goal = null; danceHold = 3.4f; actionDur = 2.8f
-            setState(S.TAUNT)
-        }
-    }
+    fun setWatching(b: Boolean) { watching = b }
+    fun forceWatch(sec: Float) { forceWatchUntil = System.currentTimeMillis() + (sec * 1000).toLong() }
+    fun forceCry() { forceWatch(14f); pendingSub = 3; if (state == S.WATCH) { watchSub = 3; watchT = 6f; pendingSub = -1 } }
+    fun forceEvil() { if (evilPhase == 0 && state != S.DRAGGED && state != S.SNAP) setState(S.TRANSFORM) }
 
     fun dropIn() { placed = false; onCamera = false; setBounds(screenW, screenH, floorY) }
 
     fun start() {
-        loadAll()
         if (running) return
         running = true
         lastNs = System.nanoTime()
@@ -551,31 +320,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     // ---- simulation -----------------------------------------------------------------------------------------------------
-    /** Highest his centre may go: the empty margin above the sprite's head may poke off the top of the screen. */
-    private val ceilingY = halfH - 0.04f * bodyH
-
-    /** Can he stand on [p] without his head hitting the top of the screen? (Icons in the top row can be too high for that.) */
-    private fun standable(p: RectF) = p.top - halfH >= ceilingY + 1f * d
-
     private fun contactOffset() = halfH * abs(cos(angle)) + halfW * abs(sin(angle))
     private fun effMood(): Mood = when {
         state == S.DRAGGED && stateT > 3.5f -> Mood.ANGRY
-        state == S.WATCH -> when (watchAct) {
-            1 -> Mood.LAUGHING
-            2 -> Mood.SCARED
-            3 -> Mood.HAPPY
-            6 -> Mood.SLEEPY
-            else -> Mood.MUNCHING
-        }
+        state == S.WATCH -> when (watchSub) { 1 -> Mood.LAUGH; 2 -> Mood.SCARED; 3 -> Mood.CRY; else -> Mood.CURIOUS }
+        evilAmt > 0.5f && (mood == Mood.HAPPY || mood == Mood.CURIOUS || mood == Mood.SLEEPY) -> Mood.EVIL
         else -> mood
     }
 
     private fun step(dt: Float) {
         t += dt; stateT += dt
         annoy = max(0f, annoy - dt * 0.12f)
-        lonely += dt
-        if (bubbleT > 0f) bubbleT -= dt
-        updateParts(dt)
         if (bumpT > 0f) bumpT -= dt
         squashV += (-squash * 420f - squashV * 16f) * dt
         squash += squashV * dt
@@ -583,10 +338,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             state == S.DRAGGED -> dragStep(dt)
             state == S.SNAP -> snapStep(dt)
             state == S.CLIMB -> climbStep(dt)
-            pinned -> pinnedStep(dt)
+            !physics -> pinnedStep(dt)
             else -> freeStep(dt)
         }
-        musicStep(dt)
         brain(dt)
         animate(dt)
         keyboardCheck()
@@ -594,38 +348,22 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         invalidate()
     }
 
-    private fun musicStep(dt: Float) {
-        beatPulse = max(0f, beatPulse - dt * 3.2f)
-        if (danceHold > 0f) danceHold -= dt
-        if (!music) return
-        val prev = beatClock
-        beatClock += dt * bpm / 60f
-        if (!beatSync && floor(beatClock) > floor(prev)) {          // no real beats: keep time himself
-            beatPulse = 0.8f
-            if (state == S.DANCE) { squash = -0.06f; squashV = 0f }
-        }
-    }
-
     private fun pinnedStep(dt: Float) {
         vx = 0f; vy = 0f; grounded = false; standPlat = null
-        val ta = if (state == S.FALLEN) fallSide * PI_F / 2f else 0f
+        val ta = if (state == S.FALLEN) fallSide * PI_F / 2f else if (state == S.WATCH && watchSub == 1) -0.07f else 0f
         av += (wrapPi(ta - angle) * 90f - av * 7f) * dt     // slightly springy: he swings after being let go
         angle += av * dt
         cx = cx.coerceIn(halfW, max(halfW, screenW - halfW))
         cy = cy.coerceIn(halfH * 0.6f, max(halfH, screenH - halfH * 0.6f))
-        if (onCamera) {                                          // sitting on the camera: nothing can push him off
-            val tgt = camTarget()
-            if (tgt != null) { cx = tgt.first; cy = tgt.second } else onCamera = false
-        }
     }
 
     private fun freeStep(dt: Float) {
-        val prevStand = standPlat
+        val evSp = if (evilPhase == 2) 1.4f else 1f
         val walking = state == S.WALK || state == S.RUN || state == S.FOLLOW
         if (grounded) {
             val target = when (state) {
-                S.WALK -> facing * 70f * d
-                S.RUN -> facing * 200f * d
+                S.WALK -> facing * 70f * d * evSp
+                S.RUN -> facing * 200f * d * evSp
                 S.FOLLOW -> followVx
                 else -> 0f
             }
@@ -692,7 +430,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val wx = halfW * abs(cos(angle)) + halfH * abs(sin(angle))
         if (cx < wx) { cx = wx; vx = abs(vx) * 0.4f; if (state == S.WALK || state == S.RUN) facing = 1 }
         if (cx > screenW - wx) { cx = screenW - wx; vx = -abs(vx) * 0.4f; if (state == S.WALK || state == S.RUN) facing = -1 }
-        if (cy < ceilingY) { cy = ceilingY; vy = abs(vy) * 0.3f }
+        if (cy < halfH) { cy = halfH; vy = abs(vy) * 0.3f }
 
         // what am I standing on?
         foot = cy + contactOffset()
@@ -701,13 +439,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             for (p in plats) {
                 if (cx + halfW * 0.5f < p.left || cx - halfW * 0.5f > p.right) continue
                 if (abs(foot - p.top) <= 3f * d) { standPlat = p; break }
-            }
-        }
-        // the launcher redraws and shifts its icons by a few pixels: stay glued to the one I was standing on
-        if (standPlat == null && prevStand != null && vy >= 0f && state != S.FLY && foot < floorY - 2f) {
-            val np = plats.firstOrNull { sameRect(it, prevStand) }
-            if (np != null && abs(foot - np.top) < 14f * d && cx + halfW * 0.5f >= np.left && cx - halfW * 0.5f <= np.right) {
-                cy = np.top - contactOffset(); vy = 0f; standPlat = np
             }
         }
         grounded = foot >= floorY - 2f || standPlat != null
@@ -742,17 +473,14 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (dir == 0) return false
         val foot = cy + halfH
         val edge = cx + dir * halfW
-        val now = SystemClock.uptimeMillis()
         for (p in plats) {
             if (p === standPlat) continue
-            if (!standable(p)) continue                          // too close to the top of the screen to stand on: he would loop forever
-            if (now < climbBanUntil && sameRect(p, climbBan)) continue
             if (p.top >= foot - 8f * d) continue                 // not above my feet
             if (foot - p.top > 3.2f * bodyH) continue            // too high
             if (foot - p.bottom > 0.9f * bodyH) continue         // its lower edge is out of reach
             val near = if (dir > 0) p.left - edge else edge - p.right
             if (near < -6f * d || near > 10f * d) continue
-            climbP = p; climbDir = dir; climbPhase = 0; mantleT = 0f; climbT = 0f
+            climbP = p; climbDir = dir; climbPhase = 0; mantleT = 0f
             vx = 0f; vy = 0f
             setState(S.CLIMB)
             return true
@@ -767,14 +495,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val p = plats.firstOrNull { abs(it.left - old.left) < 10f * d && abs(it.top - old.top) < 10f * d }
         if (p == null) { setState(S.FLY); return }
         climbP = p
-        climbT += dt
-        if (!standable(p) || climbT > 6f) {                      // can't be stood on, or taking far too long: give up and leave it alone for a while
-            climbBan = RectF(p); climbBanUntil = SystemClock.uptimeMillis() + 15_000L
-            vy = 0f; softLand = true
-            setState(S.FLY)
-            return
-        }
-        facing = climbDir
         val wallX = if (climbDir > 0) p.left - halfW * 0.8f else p.right + halfW * 0.8f
         vx = 0f; vy = 0f; grounded = false; standPlat = null
         av += (wrapPi(0f - angle) * 110f - av * 15f) * dt
@@ -782,7 +502,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (climbPhase == 0) {
             cx = lerp(cx, wallX, dt * 14f)
             cy -= 120f * d * dt
-            phase += dt * 8f
+            phase += dt * 9f
             if (cy + halfH <= p.top + 3f * d) { climbPhase = 1; mantleT = 0f }
         } else {
             mantleT += dt
@@ -800,18 +520,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun jumpToPlatform(target: RectF? = null): Boolean {
         val foot = cy + halfH
         val p = target ?: plats.filter {
-            standable(it) && it.top < foot - bodyH * 0.3f && foot - it.top < jumpMax &&
+            it.top < foot - bodyH * 0.35f && foot - it.top < 2.5f * bodyH &&
                 abs((it.left + it.right) / 2f - cx) < 5f * bodyH
         }.randomOrNull() ?: return false
-        if (foot - p.top > jumpMax) return false                       // too high to jump: he climbs those instead
         val lo = p.left + halfW
         val hi = p.right - halfW
         val tx = if (hi > lo) rnd(lo, hi) else (p.left + p.right) / 2f
-        val clear = bodyH * 0.35f                                       // how far his feet clear the ledge at the top of the jump
-        val rise = (foot - p.top) + clear
-        val vy0 = -jumpV(rise)
+        val rise = (foot - p.top) + bodyH * 0.5f
+        val vy0 = -sqrt(2f * G * rise)
         val tUp = -vy0 / G
-        val tDown = sqrt(2f * clear / G)
+        val tDown = sqrt(2f * bodyH * 0.5f / G)
         val vx0 = ((tx - cx) / (tUp + tDown)).coerceIn(-450f * d, 450f * d)
         facing = if (vx0 >= 0f) 1 else -1
         vx = vx0; vy = vy0; grounded = false
@@ -863,33 +581,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private fun release() {
         squash = -0.12f
-        danceHold = 2f
-        val tgt = camTarget()
-        val slow = hypot(fvx, fvy) < 1400f * d
         if (!physics) {                          // inside an app: he stays right where you let go
             vx = 0f; vy = 0f
             av = (-thv * 0.6f).coerceIn(-8f, 8f)
+            val tgt = camTarget()
             if (tgt != null && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 3.5f) {
                 startSnap(tgt.first, tgt.second)
             } else {
                 setState(S.PERCH)
             }
-            return
-        }
-        // home screen: put him on the camera if he was let go near it (and he stays there) ...
-        if (tgt != null && slow && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 2.6f) {
-            vx = 0f; vy = 0f
-            startSnap(tgt.first, tgt.second)
-            return
-        }
-        // ... or hop him onto the icon / widget he was put on (otherwise he would fall straight through it)
-        val p = if (slow) dropTarget() else null
-        if (p != null) {
-            val lo = p.left + halfW * 0.5f
-            val hi = p.right - halfW * 0.5f
-            val tx = if (hi > lo) fingerX.coerceIn(lo, hi) else (p.left + p.right) / 2f
-            vx = 0f; vy = 0f
-            startSnap(tx, p.top - halfH, p)
             return
         }
         vx = (fvx + pendL * thv * cos(th)).coerceIn(-3500f * d, 3500f * d)
@@ -898,38 +598,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         setState(S.FLY)
     }
 
-    /** The icon / widget he was dropped onto: the smallest one under the finger whose top edge his feet have already passed. */
-    private fun dropTarget(): RectF? {
-        val foot = cy + contactOffset()
-        var best: RectF? = null
-        for (p in plats) {
-            if (fingerX < p.left - halfW * 0.3f || fingerX > p.right + halfW * 0.3f) continue
-            if (fingerY > p.bottom) continue                           // finger is below it
-            if (foot <= p.top + 6f * d) continue                       // his feet are still above it: normal falling lands him
-            if (p.top < fingerY - 3f * bodyH) continue                 // far too high to hop
-            if (best == null || p.width() * p.height() < best.width() * best.height()) best = p
-        }
-        return best
-    }
-
     private fun knock() {                       // a tap: he gets bonked and tumbles over
         idleT = 0f
-        danceHold = 3f
         if (state == S.SLEEP) { setState(S.WAKE); return }
-        lonely = 0f
-        when (state) {
-            S.CRY -> { comfort(); return }
-            S.WATCH -> { watchPoked(); return }
-            S.TANTRUM -> { say("Hmph!", 1.4f, true); endAct(); return }
-            S.BIT -> { say("Hehe!", 1.2f, true); endAct(); return }
-            else -> {}
-        }
+        if (state == S.WATCH) { watchSub = 2; watchT = 1.3f; squash = 0.16f; return }
         annoy += 1f
-        if (onCamera) {
-            squash = -0.14f; bumpT = 0.4f
-            setState(S.WAVE); actionDur = 1.2f
-            return
-        }
         if (!physics) {
             bigFall = false
             fallSide = if (Random.nextBoolean()) 1 else -1
@@ -941,7 +614,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         forceFall = true
         val dir = if (Random.nextBoolean()) 1 else -1
         vx = dir * 140f * d
-        vy = -jumpV(bodyH * 0.55f)
+        vy = -650f * d
         av = dir * 5f
         grounded = false
         setState(S.FLY)
@@ -953,12 +626,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val c = camera ?: return null
         if (c.top < bodyH * 0.8f) return null           // portrait: no room above the hole
         val tx = ((c.left + c.right) / 2f).coerceIn(halfW, max(halfW, screenW - halfW))
-        return Pair(tx, c.top - halfH)          // his feet line (the seat is lowered by SEAT_DROP when sitting)
+        return Pair(tx, c.top - bodyH * 0.27f)
     }
 
-    private fun startSnap(tx: Float, ty: Float, plat: RectF? = null) {
+    private fun startSnap(tx: Float, ty: Float) {
         snapX0 = cx; snapY0 = cy; snapX1 = tx; snapY1 = ty; snapT = 0f
-        snapPlat = plat
         setState(S.SNAP)
     }
 
@@ -972,18 +644,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         vx = 0f; vy = 0f
         if (u >= 1f) {
             cx = snapX1; cy = snapY1; angle = 0f; av = 0f
+            onCamera = true
             squash = -0.12f
-            val sp = snapPlat
-            snapPlat = null
-            if (sp != null) {                    // standing on an icon / widget
-                onCamera = false
-                standPlat = sp; grounded = true
-                setState(S.IDLE)
-            } else {                             // sitting on the camera: he stays put until you pick him up
-                onCamera = true
-                idleT = 0f
-                setState(S.PERCH)
-            }
+            setState(if (physics) S.IDLE else S.PERCH)
         }
     }
 
@@ -992,8 +655,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (imp < 120f * d) return
         squash = -min(0.32f, imp / (5200f * d))
         squashV = 0f
-        val fling = min(1f, imp / (1100f * d)) * 380f             // arms fly out and wobble back, like in the films
-        armA.kick(fling); armB.kick(-fling)
         if (state == S.FLY) {
             if (softLand) { softLand = false; setState(S.IDLE); return }
             val tilt = abs(wrapPi(angle))
@@ -1014,73 +675,95 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun setState(s: S) {
-        val prev = state
         state = s; stateT = 0f; brainT = 0.4f
         if (s != S.FOLLOW) followVx = 0f
         if (s == S.PERCH) brainT = rnd(3f, 6f)
         mood = when (s) {
             S.IDLE -> if (Random.nextBoolean()) Mood.HAPPY else Mood.CURIOUS
-            S.WALK, S.RUN, S.WAVE, S.FOLLOW, S.CLIMB, S.SNAP, S.DANCE -> Mood.HAPPY
-            S.TAUNT -> Mood.SILLY
-            S.CRY -> Mood.CRYING
-            S.TANTRUM -> Mood.FURIOUS
-            S.WATCH -> Mood.MUNCHING
-            S.BIT -> Mood.SILLY
-            S.LOOK, S.PERCH, S.SIT -> Mood.CURIOUS
+            S.WALK, S.RUN, S.WAVE, S.FOLLOW, S.CLIMB, S.SNAP -> Mood.HAPPY
+            S.LOOK, S.PERCH, S.SIT, S.WATCH -> Mood.CURIOUS
             S.SLEEP, S.WAKE -> Mood.SLEEPY
-            S.DRAGGED, S.FLY -> Mood.SCARED
-            S.FALLEN -> if (bigFall) Mood.DIZZY else Mood.OUCH
+            S.DRAGGED, S.FLY, S.TRANSFORM -> Mood.SCARED
+            S.FALLEN -> if (bigFall) Mood.DIZZY else if (Random.nextFloat() < 0.3f) Mood.CRY else Mood.OUCH
             S.GETUP -> if (annoy >= 3f) Mood.ANGRY else Mood.CURIOUS
+            S.RESTORE -> Mood.DIZZY
         }
-        if (prev == S.WATCH && s != S.WATCH && !quietLeave) {      // he was taken off the couch (dragged, knocked...): stop watching for a while
-            watchWanted = false
-            CompanionService.onWatchLeft()
+        if (s == S.FALLEN && mood == Mood.CRY) fallDur += 1.4f
+        if (s == S.WATCH) {
+            watchSub = 0; watchT = rnd(2f, 3.5f)
+            if (pendingSub >= 0) { watchSub = pendingSub; watchT = 6f; pendingSub = -1 }
         }
-        when (s) {
-            S.WAVE -> if (Random.nextFloat() < 0.6f) say(gibberish.random(), 1.6f)
-            S.TAUNT -> say(arrayOf("Nyah nyah!", "Bleeeh!", "Papoy!").random(), 1.6f)
-            S.DANCE -> if (Random.nextFloat() < 0.5f) say(arrayOf("Wooo!", "Banana!", "Bello!").random(), 1.4f)
-            S.FALLEN -> say(arrayOf("Ouch!", "Aiiie!", "Poca!").random(), 1.3f)
-            else -> {}
-        }
+        if (s == S.TRANSFORM) evilPhase = 1
+        if (s == S.RESTORE) evilPhase = 3
     }
 
     // ---- behaviour ------------------------------------------------------------------------------------------------------------------------------
     private fun brain(dt: Float) {
         if (touch == T.PENDING && SystemClock.uptimeMillis() - downTime > 260) startDrag()
+        if (evilPhase == 2) {
+            evilAmt = lerp(evilAmt, 1f, dt * 6f)
+            evilT += dt
+            if (evilT > evilDur && (state == S.IDLE || state == S.PERCH || state == S.WATCH || state == S.WALK || state == S.SIT)) setState(S.RESTORE)
+        }
         when (state) {
             S.DRAGGED, S.FLY, S.SNAP, S.CLIMB -> return
-            S.CRY, S.TANTRUM, S.BIT -> { bitStep(dt); if (stateT > actionDur) endAct(); return }
-            S.WATCH -> { watchBrain(dt); return }
             S.FALLEN -> { if (stateT > fallDur) setState(S.GETUP); return }
+            S.TRANSFORM -> {
+                evilAmt = min(1f, stateT / 2.2f)
+                if (stateT > 2.4f) { evilPhase = 2; evilT = 0f; evilDur = rnd(14f, 24f); evilAmt = 1f; setState(if (!physics) S.PERCH else S.IDLE) }
+                return
+            }
+            S.RESTORE -> {
+                evilAmt = max(0f, 1f - stateT / 1.6f)
+                if (stateT > 1.8f) { evilPhase = 0; evilAmt = 0f; setState(if (!physics) S.PERCH else S.IDLE) }
+                return
+            }
             S.GETUP -> {
-                if (stateT > 0.8f) {
-                    if (moody && annoy >= 3f && Random.nextFloat() < 0.7f) { startTantrum() }      // bonked once too often: tantrum!
-                    else if (moody && bigFall && Random.nextFloat() < 0.3f) { startCry() }         // a big fall hurt
-                    else if (annoy >= 2f && Random.nextFloat() < 0.5f) { taunt() }      // he got bonked: nyah nyah!
-                    else setState(if (pinned) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
-                }
+                if (stateT > 0.8f) setState(if (!physics) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
                 return
             }
             S.WAKE -> {
-                if (stateT > 1.6f) setState(if (pinned) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
+                if (stateT > 1.6f) setState(if (!physics) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
                 return
             }
             else -> {}
         }
-        // music on: dance (unless he was just poked or picked up)
-        if (music && danceHold <= 0f && touch == T.NONE && !followActive && state in danceOk) {
-            if (state != S.DANCE) { goal = null; setState(S.DANCE) }
-            return
+        if (!physics) pinnedBrain(dt) else physicsBrain(dt)
+    }
+
+    private fun maybeEvil(): Boolean {
+        if (evilPhase != 0 || Random.nextFloat() > 0.012f) return false     // rare: roughly once every few minutes
+        setState(S.TRANSFORM)
+        return true
+    }
+
+    private fun watchBrain(dt: Float) {
+        watchT -= dt
+        if (watchT <= 0f) {
+            val r = Random.nextFloat()
+            when {
+                r < 0.04f && evilPhase == 0 -> { setState(S.TRANSFORM); return }
+                r < 0.40f -> { watchSub = 1; watchT = rnd(3.5f, 5.2f) }      // laugh
+                r < 0.50f -> { watchSub = 3; watchT = rnd(4.2f, 6f) }        // cry
+                r < 0.60f -> { watchSub = 2; watchT = 1.4f }                 // gasp
+                else -> { watchSub = 0; watchT = rnd(3f, 5f) }               // munch popcorn
+            }
         }
-        if (state == S.DANCE) setState(if (pinned) S.PERCH else S.IDLE)
-        if (pinned) pinnedBrain(dt) else physicsBrain(dt)
+        if (watchSub == 1 && Random.nextFloat() < dt * 16f) {                // popcorn flies out while laughing
+            props.emit(Spec.MOUTH_CX[0] + rnd(-12f, 12f), Spec.MOUTH_Y + 10f, rnd(-120f, 120f), -rnd(120f, 300f))
+        }
+        if (watchSub == 0 && Random.nextFloat() < dt * 1.2f) {
+            props.emit(armA.hx + rnd(-8f, 8f), armA.hy - 30f, rnd(-40f, 40f), -rnd(60f, 140f))
+        }
     }
 
     private fun pinnedBrain(dt: Float) {
         if (kickT > 0f) kickT -= dt
+        val wantWatch = watching || System.currentTimeMillis() < forceWatchUntil
         when (state) {
+            S.WATCH -> if (!wantWatch) setState(S.PERCH) else watchBrain(dt)
             S.PERCH -> {
+                if (wantWatch) { setState(S.WATCH); return }
                 idleT += dt
                 if (idleT > 30f) setState(S.SLEEP)
                 else {
@@ -1088,30 +771,28 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     if (brainT <= 0f) pinnedAction()
                 }
             }
-            S.SLEEP -> {}
-            S.WAVE, S.LOOK, S.TAUNT -> if (stateT > actionDur) setState(S.PERCH)
+            S.SLEEP -> if (wantWatch) setState(S.WAKE)
+            S.WAVE, S.LOOK -> if (wantWatch) setState(S.WATCH) else if (stateT > actionDur) setState(S.PERCH)
             else -> setState(S.PERCH)
         }
     }
 
     private fun pinnedAction() {
-        if (moody && Random.nextFloat() < 0.12f) {
-            if (lonely > 300f) startCry() else startBit(null)
-            return
-        }
+        if (maybeEvil()) return
         val r = Random.nextFloat()
         when {
-            r < 0.25f -> { setState(S.WAVE); actionDur = 1.6f }
-            r < 0.50f -> { setState(S.LOOK); actionDur = rnd(1.5f, 3f) }
-            r < 0.68f -> { kickT = 1.6f }
-            r < 0.86f -> { setState(S.TAUNT); actionDur = 2.8f }
+            r < 0.30f -> { setState(S.WAVE); actionDur = 1.6f }
+            r < 0.60f -> { setState(S.LOOK); actionDur = rnd(1.5f, 3f) }
+            r < 0.80f -> { kickT = 1.6f }
             else -> setState(S.WAKE)                              // a big stretch and yawn
         }
         if (state == S.PERCH) brainT = rnd(4f, 8f)
     }
 
     private fun physicsBrain(dt: Float) {
+        val wantWatch = System.currentTimeMillis() < forceWatchUntil
         when (state) {
+            S.WATCH -> if (!wantWatch || followActive) setState(S.IDLE) else watchBrain(dt)
             S.SLEEP -> setState(S.WAKE)
             S.PERCH -> setState(S.IDLE)
             S.SIT -> when {
@@ -1119,9 +800,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 stateT > sitDur -> setState(S.IDLE)
             }
             S.FOLLOW -> followBrain()
-            S.TAUNT -> if (stateT > actionDur) setState(S.IDLE)
             else -> when {
                 followActive -> setState(S.FOLLOW)
+                wantWatch && grounded -> setState(S.WATCH)
                 goal != null -> pursueGoal(dt)
                 else -> {
                     brainT -= dt
@@ -1131,14 +812,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
-    private fun hop() { if (grounded) { vy = -jumpV(bodyH); squash = 0.18f }; brainT = 1.2f }       // a hop is exactly his own height
+    private fun hop() { if (grounded) { vy = -950f * d; squash = 0.18f }; brainT = 1.2f }
 
     private fun pickAction() {
-        if (moody) {
-            if (lonely > 300f && Random.nextFloat() < 0.6f) { startCry(); return }       // nobody has played with him for ages
-            if (annoy >= 3.2f) { startTantrum(); return }
-            if (Random.nextFloat() < 0.07f) { startBit(null); return }                   // messing around
-        }
+        if (maybeEvil()) return
         val r = Random.nextFloat()
         when {
             r < 0.14f -> { facing = if (Random.nextBoolean()) 1 else -1; setState(S.WALK); brainT = rnd(1.5f, 4f) }
@@ -1147,8 +824,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             r < 0.62f -> { if (!startGoal()) hop() }                    // go and visit an icon or widget
             r < 0.72f -> { setState(S.WAVE); actionDur = 1.6f; brainT = 1.6f }
             r < 0.82f -> { setState(S.LOOK); brainT = rnd(1.5f, 3f) }
-            r < 0.89f -> { setState(S.TAUNT); actionDur = 2.8f }
-            r < 0.96f -> { setState(S.SIT); sitDur = rnd(3f, 7f) }
+            r < 0.93f -> { setState(S.SIT); sitDur = rnd(3f, 7f) }
             else -> { setState(S.IDLE); brainT = rnd(1f, 2.5f) }
         }
     }
@@ -1158,7 +834,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (plats.isEmpty()) return false
         val foot = cy + halfH
         val here = standPlat
-        val cands = plats.filter { it !== here && standable(it) && (foot - it.top) < 2.5f * bodyH && it.width() > halfW * 1.2f }
+        val cands = plats.filter { it !== here && (foot - it.top) < 2.5f * bodyH && it.width() > halfW * 1.2f }
         if (cands.isEmpty()) return false
         val higher = cands.filter { it.top < foot - bodyH * 0.3f }
         val pool = if (higher.isNotEmpty() && Random.nextFloat() < 0.65f) higher else cands
@@ -1176,25 +852,20 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val sp = standPlat
         if (sp != null && sameRect(sp, cur)) {                      // arrived: sit on it with legs dangling
             goal = null
-            if (Random.nextFloat() < 0.35f) { setState(S.TAUNT); actionDur = 2.8f }      // "look where I am!"
-            else { setState(S.SIT); sitDur = rnd(3f, 7f) }
+            setState(S.SIT); sitDur = rnd(3f, 7f)
             return
         }
         val foot = cy + halfH
         val rise = foot - cur.top
         val gx = (cur.left + cur.right) / 2f
         val dx = gx - cx
-        if (grounded && rise > bodyH * 0.3f && rise < jumpMax && abs(dx) < 4.5f * bodyH) {
+        if (grounded && rise > bodyH * 0.3f && rise < 2.5f * bodyH && abs(dx) < 4.5f * bodyH) {
             if (!jumpToPlatform(cur)) goal = null
             return
         }
-        // too high to jump: walk round to the side of it (not underneath) so he can climb it
-        val under = rise >= jumpMax && cx > cur.left - halfW && cx < cur.right + halfW
-        val tgtX = if (under) (if (cx < gx) cur.left - halfW * 0.85f else cur.right + halfW * 0.85f) else gx
         // otherwise walk towards it
-        val wx = tgtX - cx
-        facing = if (wx > 0f) 1 else -1
-        if (state != S.WALK && state != S.RUN) setState(if (abs(wx) > 8f * bodyH) S.RUN else S.WALK)
+        facing = if (dx > 0f) 1 else -1
+        if (state != S.WALK && state != S.RUN) setState(if (abs(dx) > 8f * bodyH) S.RUN else S.WALK)
         brainT = 0.5f
     }
 
@@ -1207,54 +878,39 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val dir = if (dx > 0) 1f else -1f
         followVx = if (adx < halfW * 0.9f) 0f else dir * min(230f * d, 50f * d + adx * 5f)
         if (grounded && dy < -bodyH * 0.9f && t - lastJumpT > 0.8f) {      // finger is up high: jump
-            val h = min(-dy, bodyH)                                 // never higher than his own height
-            vy = -jumpV(h)
+            val h = min(-dy, 260f * d)
+            vy = -sqrt(2f * G * h)
             squash = 0.15f
             lastJumpT = t
         }
     }
 
     // ---- animation ---------------------------------------------------------------------------------------------------------------------------------
-    private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float, bend: Float = 0f) {
-        if (l === armA || l === armB) l.drive(e, cl, cf, bend, dt) else l.set(e, cl, cf, dt * 14f, bend)
-    }
+    private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float, bend: Float = 0f) =
+        l.set(e, cl, cf, dt * 14f, bend)
+
+    private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
     private fun animate(dt: Float) {
-        armsOver = false
         val speed = abs(vx)
         val moving = grounded && speed > 12f * d && physics
         if (moving) phase += dt * (6f + speed / (22f * d))
+        armA.ikWant = false; armB.ikWant = false
+
+        evilVis = if (evilPhase == 1) (evilAmt + 0.25f * sin(t * 38f) * (1f - evilAmt)).coerceIn(0f, 1f) else evilAmt
+        couchAmt = lerp(couchAmt, if (state == S.WATCH) 1f else 0f, dt * 5f)
+        props.update(dt)
 
         // turn to face where he is walking (a real turn-around through the front view)
-        val dancing = state == S.DANCE
-        val bu = beatClock - floor(beatClock)
-        val hop = sin(bu * PI_F)                         // 0 on the beat, 1 half way between beats
-        val alt = sin(beatClock * PI_F)                  // swings left / right every beat
-        // a new move every 8 beats; the pool of moves depends on how fast the music is
-        val pool = if (bpm < 100f) poolSlow else if (bpm < 130f) poolMid else poolFast
-        val style = pool[floor(beatClock / 8f).toInt() % pool.size]
-        val ty = when {
-            state == S.CLIMB -> climbDir * 76f                 // side-on to the wall, facing it
-            state == S.WATCH -> if (watchAct == 4 && watchActT < 2.6f) 28f else 162f      // back to you, watching the screen
-            state == S.BIT && bit == Bit.BUM -> if (stateT < 3.6f) 180f else 0f
-            moving && (state == S.WALK || state == S.RUN || state == S.FOLLOW) -> facing * 84f
-            dancing && style == 9 -> 180f                      // booty shake: back to you
-            dancing && style == 8 -> if (floor(beatClock * 2f).toInt() % 2 == 0) 22f else -22f
-            state == S.TANTRUM -> sin(t * 6.5f) * 22f
-            dancing && style == 2 -> alt * 55f
-            dancing && style == 1 -> alt * 20f
-            dancing && style == 4 -> alt * 25f
-            dancing && style == 5 -> alt * 18f
-            state == S.TAUNT -> sin(t * 5f) * 16f
-            else -> 0f
-        }
-        yaw = lerp(yaw, ty, dt * (if (state == S.WATCH || ty > 100f || abs(yaw) > 100f) 4.5f else 9f))
+        val ty = if (moving && (state == S.WALK || state == S.RUN || state == S.FOLLOW)) facing * 84f else 0f
+        yaw = lerp(yaw, ty, dt * 9f)
         val psi = rad(abs(yaw))
         val side = sin(psi)
+        val cs = cos(psi)
 
-        val perch = state == S.PERCH || (pinned && state == S.SLEEP) ||
+        val perch = state == S.PERCH || (!physics && state == S.SLEEP) || state == S.WATCH ||
             ((state == S.SIT || state == S.SLEEP) && standPlat != null)
-        val floorSit = physics && !onCamera && (state == S.SIT || state == S.SLEEP) && standPlat == null
+        val floorSit = physics && (state == S.SIT || state == S.SLEEP) && standPlat == null
         var tShift = 0f
         var tSit = 0f
         var tRock = 0f
@@ -1262,276 +918,90 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         var tLA = 0f
         var tLB = 0f
         val s = sin(phase)
+        val mood0 = effMood()
+        val sob = (sin(t * 3.3f) * 0.5f + 0.5f).let { it * it }
+        val mouthPt = Spec.MOUTH_CX[0] to (Spec.MOUTH_Y + 8f)
+        val bagA = 92f to 372f
+        var chewing = false
 
         when {
+            state == S.TRANSFORM -> {                        // shaking violently while he turns purple
+                pose(armA, 110f + sin(t * 33f) * 35f, 1f, 0.2f, dt); pose(armB, 110f + sin(t * 33f + 1.5f) * 35f, 1f, 0.2f, dt)
+                pose(legA, 15f + sin(t * 30f) * 12f, 0.7f, 0.7f, dt); pose(legB, 15f - sin(t * 30f) * 12f, 0.7f, 0.7f, dt)
+                tRock = sin(t * 31f) * 9f * min(1f, stateT * 2f); tBob = abs(sin(t * 27f)) * 6f
+                squash = 0.12f * sin(t * 29f); squashV = 0f
+            }
+            state == S.RESTORE -> {
+                pose(armA, 35f, 1f, 0f, dt, 20f); pose(armB, 35f, 1f, 0f, dt, 20f)
+                tRock = sin(t * 24f) * 6f * (1f - stateT / 1.8f)
+            }
             state == S.DRAGGED -> {                         // full-on struggle
                 val a = sin(t * 18f); val b = sin(t * 18f + 1.6f)
-                pose(armA, 140f + a * 30f, 1f, 0.3f, dt); pose(armB, 140f + b * 30f, 1f, 0.3f, dt)
+                pose(armA, 140f + a * 30f, 1f, 0.3f, dt, 25f * a); pose(armB, 140f + b * 30f, 1f, 0.3f, dt, 25f * b)
                 pose(legA, 25f + sin(t * 20f) * 22f, 0.6f, 0.8f, dt); pose(legB, 25f + sin(t * 20f + 2.4f) * 22f, 0.6f, 0.8f, dt)
                 tLA = max(0f, sin(t * 20f)) * 10f; tLB = max(0f, sin(t * 20f + 2.4f)) * 10f
                 tRock = sin(t * 15f) * 7f
             }
             state == S.CLIMB -> {
-                if (climbPhase == 0) {                       // hand over hand up the side, feet stepping on the wall
-                    pose(armA, 112f + 26f * s, 0.2f, 1f, dt, -25f + 17f * s)
-                    pose(armB, 112f - 26f * s, 0.2f, 1f, dt, -25f - 17f * s)
-                    pose(legA, 34f + 28f * s, 0.15f, 1f, dt); pose(legB, 34f - 28f * s, 0.15f, 1f, dt)
-                    tLA = max(0f, s) * 12f; tLB = max(0f, -s) * 12f
-                    tBob = abs(s) * 3f
-                } else {                                     // pushing himself over the edge: hands on the top, one knee up
-                    pose(armA, 40f, 0.2f, 1f, dt, -10f); pose(armB, 40f, 0.2f, 1f, dt, -10f)
-                    pose(legA, 82f, 0.15f, 1f, dt); pose(legB, 8f, 0.15f, 1f, dt)
-                }
-                tRock = 7f * climbDir                        // leaning into the wall
+                pose(armA, 150f + s * 22f, 0.5f, 0.85f, dt, 15f); pose(armB, 150f - s * 22f, 0.5f, 0.85f, dt, 15f)
+                pose(legA, 14f + s * 12f, 0.6f, 0.8f, dt); pose(legB, 14f - s * 12f, 0.6f, 0.8f, dt)
+                tLA = max(0f, s) * 14f; tLB = max(0f, -s) * 14f
+                tRock = s * 3f
+                if (climbPhase == 1) { pose(armA, 70f, 1f, 0f, dt); pose(armB, 70f, 1f, 0f, dt) }
             }
             state == S.SNAP -> {
                 pose(armA, 120f, 1f, 0.3f, dt); pose(armB, 120f, 1f, 0.3f, dt)
                 pose(legA, 18f, 1f, 0.2f, dt); pose(legB, 18f, 1f, 0.2f, dt)
             }
-            state == S.CRY -> {                             // sobbing: rubbing his eye with a fist, now and then wailing with his arms down
-                armsOver = true
-                val w = sin(t * 11f)
-                val wail = sin(t * 1.3f) > 0.6f
-                if (wail) {
-                    armsOver = false
-                    pose(armA, 10f, 1f, 0f, dt); pose(armB, 10f, 1f, 0f, dt)
-                } else {
-                    pose(armA, 110f + w * 6f, -1f, 0.3f, dt, 80f); pose(armB, 115f - w * 6f, -1f, 0.3f, dt, 40f)
-                }
-                pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                tBob = abs(sin(t * 14f)) * 2.5f
-                tRock = sin(t * 7f) * 2f + (if (wail) -4f else 0f)
-            }
-            state == S.TANTRUM -> {                         // stomping, fists pounding, steaming
-                val st = sin(t * 13f)
-                pose(armA, 35f + 25f * sin(t * 13f + 1f), 1f, 0f, dt, -45f)
-                pose(armB, 28f + 25f * sin(t * 13f + 3.5f), 1f, 0f, dt, -60f)
-                pose(legA, 22f * max(0f, st), 1f, 0f, dt); pose(legB, 22f * max(0f, -st), 1f, 0f, dt)
-                tLA = max(0f, st) * 14f; tLB = max(0f, -st) * 14f
-                tRock = st * 8f; tBob = abs(st) * 5f
-            }
-            state == S.WATCH -> {                           // on the couch, back to you, watching the screen with popcorn
-                tShift = 24f                                // sinks into the couch (his legs are hidden behind it, so no sitting pose is needed)
-                val wt = watchActT
-                pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                when (watchAct) {
-                    0 -> {                                  // reach into the bucket, lift a handful behind his head, chew
-                        val cyc = wt % 3.4f
-                        if (cyc < 0.7f) pose(armA, 100f, 1f, 0.2f, dt, 0f)
-                        else if (cyc < 1.0f) pose(armA, 98f, 1f, 0.2f, dt, 4f)
-                        else pose(armA, 150f, 0.8f, 0f, dt, 60f)
-                        pose(armB, 8f, 1f, 0f, dt)
-                        if (prevCyc < 0.85f && cyc >= 0.85f) { bucketWin(); spawn(P_KERNEL, fx, fy, rnd(-30f, 30f) * d, -rnd(260f, 380f) * d, 0.9f) }
-                        if (prevCyc < 2.4f && cyc >= 2.4f) { toWin(Spec.AXIS + 60f, 110f); spawn(P_KERNEL, fx, fy, rnd(10f, 40f) * d, -rnd(20f, 80f) * d, 0.9f) }
-                        prevCyc = cyc
-                        if (cyc > 1.8f) { tBob = abs(sin(wt * 12f)) * 2f; tRock = sin(wt * 6f) * 1.5f }
-                    }
-                    1 -> { pose(armA, 8f, 1f, 0f, dt); pose(armB, 8f, 1f, 0f, dt); tRock = sin(wt * 22f) * 4f; tBob = abs(sin(wt * 16f)) * 3.5f }
-                    2 -> { pose(armA, 150f, 1f, 0.2f, dt, -20f); pose(armB, 150f, 1f, 0.2f, dt, 20f); tBob = max(0f, 1f - wt * 3f) * 8f }
-                    3 -> {
-                        val cw = sin(wt * 9f)
-                        pose(armA, 155f + cw * 8f, 1f, 0.2f, dt, -20f); pose(armB, 150f - cw * 8f, 1f, 0.2f, dt, 20f)
-                        tRock = cw * 3f; tBob = abs(cw) * 3f
-                    }
-                    4 -> { pose(armA, 8f, 1f, 0f, dt); pose(armB, 128f, 1f, 0.2f, dt, 42f + sin(wt * 14f) * 26f) }
-                    5 -> {                                  // grab a handful and chuck it in the air
-                        if (wt < 0.9f) pose(armA, 100f, 1f, 0.2f, dt, 0f) else pose(armA, 160f, 1f, 0.2f, dt, -10f)
-                        pose(armB, 8f, 1f, 0f, dt)
-                        if (prevCyc < 0.9f && wt >= 0.9f) {
-                            bucketWin()
-                            for (i in 0 until 7) spawn(P_KERNEL, fx, fy, rnd(-90f, 90f) * d, -rnd(300f, 520f) * d, 1.1f)
-                            say("Wheee!", 1.2f)
-                        }
-                        prevCyc = wt
-                    }
-                    else -> { pose(armA, 8f, 1f, 0f, dt); pose(armB, 8f, 1f, 0f, dt); tRock = sin(wt * 1.5f) * 4f - 3f }   // dozing off
-                }
-            }
-            state == S.BIT -> {
-                val tt = stateT
-                pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                when (bit) {
-                    Bit.BANANA -> {                         // out comes a banana: admire it, nibble it, throw the peel
-                        if (tt < 4.7f) {
-                            armsOver = true
-                            val bite = if (tt > 2.0f) max(0f, sin(tt * 5.5f)) else 0f
-                            pose(armA, 6f, 1f, 0f, dt)
-                            if (tt < 2.0f) pose(armB, 95f, -0.3f, 0.3f, dt, 30f)
-                            else pose(armB, 70f + 12f * bite, -0.8f, 0.3f, dt, 60f - 14f * bite)
-                            tBob = bite * 2f
-                        } else {
-                            pose(armA, 150f, 1f, 0.2f, dt, -15f); pose(armB, 150f + sin(t * 9f) * 8f, 1f, 0.2f, dt, 15f)
-                            tBob = abs(sin(t * 8f)) * 4f
-                        }
-                    }
-                    Bit.PEEKABOO -> {
-                        if (tt < 1.8f) {
-                            armsOver = true
-                            pose(armA, 120f, -1f, 0.3f, dt, 50f); pose(armB, 135f, -1f, 0.3f, dt, 0f)
-                            tRock = sin(tt * 10f) * 3f
-                        } else {
-                            pose(armA, 95f + sin(t * 10f) * 6f, 1f, 0.2f, dt, 20f); pose(armB, 95f - sin(t * 10f) * 6f, 1f, 0.2f, dt, 20f)
-                            tBob = abs(sin(t * 8f)) * 4f
-                        }
-                    }
-                    Bit.BUM -> {                            // turns his back and wiggles his bottom at you
-                        if (tt < 3.6f) {
-                            pose(armA, 40f, 1f, 0f, dt, -78f); pose(armB, 40f, 1f, 0f, dt, -78f)
-                            if (tt > 0.7f) {
-                                val w = sin(tt * 15f)
-                                tRock = w * 11f; tBob = abs(w) * 3f; tLA = max(0f, w) * 6f; tLB = max(0f, -w) * 6f
-                            }
-                        } else {
-                            pose(armA, 6f, 1f, 0f, dt); pose(armB, 128f, 1f, 0.2f, dt, 42f + sin(t * 14f) * 26f)
-                        }
-                    }
-                    Bit.TAPGLASS -> {                       // leans in and knocks on the screen from the inside
-                        armsOver = true
-                        val kn = if (tt > 0.8f && tt < 3.8f) max(0f, sin((tt - 0.8f) * 10.2f)) else 0f
-                        pose(armA, 6f, 1f, 0f, dt)
-                        pose(armB, 62f + 10f * kn, -0.5f, 0.3f, dt, 45f - 15f * kn)
-                        tBob = kn * 2f
-                    }
-                    Bit.SNEEZE -> {
-                        if (tt < 1.4f) {
-                            pose(armA, 30f + 20f * tt, 1f, 0.2f, dt); pose(armB, 30f + 20f * tt, 1f, 0.2f, dt)
-                            tRock = -(tt / 1.4f) * 8f
-                        } else if (tt < 2.2f) {
-                            pose(armA, 100f, 1f, 0f, dt); pose(armB, 100f, 1f, 0f, dt)
-                            tRock = 12f * max(0f, 1f - (tt - 1.4f) * 2f)
-                        } else {
-                            armsOver = true
-                            pose(armA, 6f, 1f, 0f, dt); pose(armB, 70f, -0.8f, 0.3f, dt, 60f)
-                        }
-                    }
-                    Bit.HICCUP -> {
-                        pose(armA, 8f + pulse * 10f, 1f, 0f, dt); pose(armB, 8f + pulse * 10f, 1f, 0f, dt)
-                        tBob = pulse * 9f; tRock = pulse * 3f
-                    }
-                }
-            }
-            state == S.FLY || (!grounded && physics && !pinned) -> {
+            state == S.FLY || (!grounded && physics) -> {
                 pose(armA, 105f + sin(t * 12f) * 20f, 1f, 0.3f, dt); pose(armB, 105f + sin(t * 12f + 1f) * 20f, 1f, 0.3f, dt)
                 pose(legA, 24f + sin(t * 10f) * 8f, 0.7f, 0.7f, dt); pose(legB, 24f + sin(t * 10f + 1.3f) * 8f, 0.7f, 0.7f, dt)
                 tLA = 4f; tLB = 4f
             }
             state == S.FALLEN -> {
-                pose(armA, 75f, 1f, 0f, dt); pose(armB, 75f, 1f, 0f, dt)
                 pose(legA, 18f, 1f, 0f, dt); pose(legB, 18f, 1f, 0f, dt)
+                if (mood == Mood.CRY) {                      // sits there rubbing his eyes
+                    armA.reach(110f + cos(t * 9f) * 6f, 134f + sin(t * 9f) * 5f)
+                    armB.reach(152f + cos(t * 9f + PI_F) * 6f, 134f + sin(t * 9f + PI_F) * 5f)
+                    tRock = sin(t * 17f) * 2.5f
+                } else { pose(armA, 75f, 1f, 0f, dt); pose(armB, 75f, 1f, 0f, dt) }
             }
             state == S.GETUP -> {
                 pose(armA, 55f + sin(t * 12f) * 20f, 1f, 0f, dt); pose(armB, 55f - sin(t * 12f) * 20f, 1f, 0f, dt)
                 pose(legA, 6f, 1f, 0f, dt); pose(legB, 6f, 1f, 0f, dt)
             }
+            state == S.WATCH -> {                            // on the couch with a bag of popcorn
+                pose(legA, 6f + sin(t * 2.2f) * 9f, 0.5f, 0.85f, dt); pose(legB, 6f + sin(t * 2.2f + 2.4f) * 9f, 0.5f, 0.85f, dt)
+                armA.reach(bagA.first + sin(t * 20f) * (if (watchSub == 1) 3f else 0f), bagA.second)
+                when (watchSub) {
+                    0 -> {                                   // hand: bag -> mouth -> chew
+                        val u = (t * 0.72f) % 1f
+                        val p = sin(u * 2f * PI_F - PI_F / 2f) * 0.5f + 0.5f
+                        armB.reach(lerp(112f, mouthPt.first + 4f, p), lerp(352f, mouthPt.second - 2f, p))
+                        chewing = p > 0.82f
+                        tBob = if (chewing) abs(sin(t * 12f)) * 1.5f else 0f
+                    }
+                    1 -> {                                   // big laugh: slaps his knee, whole body shakes
+                        armB.reach(228f, 392f - max(0f, sin(t * 12f)) * 22f)
+                        tRock = sin(t * 11f) * 4f; tBob = abs(sin(t * 13f)) * 7f
+                    }
+                    2 -> {                                   // gasp: hands to cheeks
+                        armA.reach(76f, 222f); armB.reach(250f, 222f)
+                    }
+                    else -> {                                // crying: both hands rub his eyes
+                        armA.reach(110f + cos(t * 9f) * 6f, 134f + sin(t * 9f) * 5f)
+                        armB.reach(152f + cos(t * 9f + PI_F) * 6f, 134f + sin(t * 9f + PI_F) * 5f)
+                        tRock = sin(t * 17f) * 2.2f; tBob = abs(sin(t * 8.5f)) * 3f * (0.4f + sob)
+                    }
+                }
+            }
             state == S.WAVE -> {
-                pose(armA, 6f, 1f, 0f, dt); pose(armB, 128f, 1f, 0.2f, dt, 42f + sin(t * 14f) * 26f)
+                pose(armA, 6f, 1f, 0f, dt); pose(armB, 150f + sin(t * 14f) * 20f, 1f, 0.2f, dt, 12f * sin(t * 14f))
                 pose(legA, 3f, 1f, 0f, dt); pose(legB, 3f, 1f, 0f, dt)
             }
             state == S.WAKE -> {
                 pose(armA, 170f + sin(t * 3f) * 6f, 0.7f, 0.3f, dt); pose(armB, 170f + sin(t * 3f) * 6f, 0.7f, 0.3f, dt)
                 pose(legA, 3f, 1f, 0f, dt); pose(legB, 3f, 1f, 0f, dt)
-            }
-            dancing -> {
-                when (style) {
-                    0 -> {                                   // pump: arms punch up one after the other, elbows folding
-                        val h2 = sin(((bu + 0.5f) % 1f) * PI_F)
-                        pose(armA, 55f + 95f * hop, 1f, 0.15f, dt, 75f - 67f * hop)
-                        pose(armB, 55f + 95f * h2, 1f, 0.15f, dt, 75f - 67f * h2)
-                        pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                        tLA = max(0f, alt) * 11f; tLB = max(0f, -alt) * 11f
-                        tRock = alt * 3f; tBob = hop * 9f
-                    }
-                    1 -> {                                   // disco point: one arm to the sky, the other hand on the hip, swapping every 4 beats
-                        val up = 150f + hop * 15f
-                        if (sin(beatClock * PI_F / 4f) > 0f) { pose(armA, up, 1f, 0.1f, dt, 0f); pose(armB, 42f, 1f, 0f, dt, -75f) }
-                        else { pose(armB, up, 1f, 0.1f, dt, 0f); pose(armA, 42f, 1f, 0f, dt, -75f) }
-                        pose(legA, 3f, 1f, 0f, dt); pose(legB, 3f, 1f, 0f, dt)
-                        tLA = max(0f, alt) * 10f; tLB = max(0f, -alt) * 10f
-                        tRock = alt * 7f; tBob = hop * 5f
-                    }
-                    2 -> {                                   // twist: he swivels through his side views, elbows pumping
-                        pose(armA, 80f + alt * 25f, 1f, 0.2f, dt, -35f + alt * 15f)
-                        pose(armB, 80f - alt * 25f, 1f, 0.2f, dt, -35f - alt * 15f)
-                        pose(legA, 8f + alt * 8f, 0.8f, 0.5f, dt); pose(legB, 8f - alt * 8f, 0.8f, 0.5f, dt)
-                        tLA = max(0f, alt) * 8f; tLB = max(0f, -alt) * 8f
-                        tRock = alt * 5f; tBob = hop * 6f
-                    }
-                    3 -> {                                   // jump with both hands in the air, hands waving
-                        pose(armA, 150f + hop * 18f, 1f, 0.2f, dt, -hop * 22f)
-                        pose(armB, 150f + hop * 18f, 1f, 0.2f, dt, -hop * 22f)
-                        pose(legA, 14f * hop, 0.8f, 0.6f, dt); pose(legB, 14f * hop, 0.8f, 0.6f, dt)
-                        tLA = hop * 16f; tLB = hop * 16f
-                        tBob = hop * 20f; tRock = sin(beatClock * PI_F * 0.5f) * 3f
-                    }
-                    4 -> {                                   // sway: both hands in the air, swaying side to side
-                        pose(armA, 160f + alt * 12f, 1f, 0.2f, dt, -18f + alt * 10f)
-                        pose(armB, 150f - alt * 12f, 1f, 0.2f, dt, 22f - alt * 10f)
-                        pose(legA, 8f, 0.8f, 0.5f, dt); pose(legB, 8f, 0.8f, 0.5f, dt)
-                        tLA = max(0f, alt) * 7f; tLB = max(0f, -alt) * 7f
-                        tRock = alt * 6f; tBob = hop * 4f
-                    }
-                    6 -> {                                   // Y.M.C.A.: a letter every two beats
-                        when (floor(beatClock / 2f).toInt() % 4) {
-                            0 -> { pose(armA, 150f, 1f, 0f, dt); pose(armB, 150f, 1f, 0f, dt) }                           // Y
-                            1 -> { pose(armA, 120f, 1f, 0f, dt, 60f); pose(armB, 120f, 1f, 0f, dt, 60f) }                 // M
-                            2 -> { pose(armA, 160f, 0.4f, 0.2f, dt, -50f); pose(armB, 70f, 1f, 0f, dt, 40f) }             // C
-                            else -> { pose(armA, 168f, 0.3f, 0f, dt, -15f); pose(armB, 168f, 0.3f, 0f, dt, -15f) }        // A
-                        }
-                        pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                        tLA = max(0f, alt) * 6f; tLB = max(0f, -alt) * 6f
-                        tBob = hop * 4f; tRock = alt * 2f
-                    }
-                    7 -> {                                   // chicken dance: elbows out, flapping
-                        val flap = sin(beatClock * PI_F * 2f)
-                        pose(armA, 80f + 22f * flap, 1f, 0f, dt, -95f); pose(armB, 80f - 22f * flap, 1f, 0f, dt, -95f)
-                        pose(legA, 14f, 0.8f, 0.5f, dt); pose(legB, 14f, 0.8f, 0.5f, dt)
-                        tLA = max(0f, alt) * 8f; tLB = max(0f, -alt) * 8f
-                        tBob = abs(flap) * 7f; tRock = alt * 4f
-                    }
-                    8 -> {                                   // robot: stiff right-angle arms, snapping every half beat
-                        if (floor(beatClock * 2f).toInt() % 2 == 0) { pose(armA, 90f, 1f, 0f, dt, 90f); pose(armB, 90f, 1f, 0f, dt, -90f) }
-                        else { pose(armA, 90f, 1f, 0f, dt, -90f); pose(armB, 90f, 1f, 0f, dt, 90f) }
-                        pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                        tBob = 0f; tRock = 0f
-                    }
-                    9 -> {                                   // booty shake: back to you, hands on hips
-                        val w = sin(beatClock * PI_F * 2f)
-                        pose(armA, 40f, 1f, 0f, dt, -78f); pose(armB, 40f, 1f, 0f, dt, -78f)
-                        pose(legA, 10f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                        tLA = max(0f, alt) * 8f; tLB = max(0f, -alt) * 8f
-                        tRock = w * 11f; tBob = abs(w) * 3f
-                    }
-                    10 -> {                                  // rock out: head banging, fist in the air, air guitar
-                        val hb = sin(beatClock * PI_F * 2f)
-                        pose(armA, 160f + 12f * hb, 1f, 0.2f, dt, 10f)
-                        pose(armB, 38f + 14f * sin(beatClock * PI_F * 4f), 1f, 0f, dt, -35f)
-                        pose(legA, 12f, 0.8f, 0.5f, dt); pose(legB, 4f, 1f, 0f, dt)
-                        tLA = max(0f, alt) * 6f
-                        tRock = hb * 7f; tBob = abs(hb) * 9f
-                    }
-                    11 -> {                                  // noodle flail: the rubber arms whip around
-                        val w = sin(beatClock * PI_F * 2f)
-                        pose(armA, 120f + 50f * w, 1f, 0f, dt, 20f); pose(armB, 120f - 50f * w, 1f, 0f, dt, 20f)
-                        pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                        tLA = max(0f, alt) * 6f; tLB = max(0f, -alt) * 6f
-                        tRock = alt * 4f; tBob = hop * 5f
-                    }
-                    5 -> {                                   // cha-cha: hands on hips, hips shaking, little kicks
-                        pose(armA, 40f, 1f, 0f, dt, -78f); pose(armB, 40f, 1f, 0f, dt, -78f)
-                        pose(legA, 4f + max(0f, alt) * 26f, 0.8f, 0.6f, dt); pose(legB, 4f + max(0f, -alt) * 26f, 0.8f, 0.6f, dt)
-                        tLA = max(0f, alt) * 12f; tLB = max(0f, -alt) * 12f
-                        tRock = alt * 9f; tBob = hop * 5f
-                    }
-                }
-            }
-            state == S.TAUNT -> {                            // nyah nyah: elbows out, hands up by the ears, wiggling
-                val w = sin(t * 17f)
-                pose(armA, 112f + w * 10f, 0.9f, 0.3f, dt, 66f + w * 14f)
-                pose(armB, 112f - w * 10f, 0.9f, 0.3f, dt, 66f - w * 14f)
-                pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
-                val sw = sin(t * 9f)
-                tLA = max(0f, sw) * 6f; tLB = max(0f, -sw) * 6f
-                tRock = sin(t * 8f) * 6f; tBob = abs(sin(t * 8f)) * 4f
             }
             perch -> {                                       // legs dangling over an edge
                 val kick = if (kickT > 0f) 1f else 0f
@@ -1540,7 +1010,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pose(legA, sin(t * f) * a + 4f, 0.5f, 0.85f, dt); pose(legB, sin(t * f + PI_F * 0.9f) * a + 4f, 0.5f, 0.85f, dt)
                 pose(armA, 8f, 1f, 0f, dt); pose(armB, 8f, 1f, 0f, dt)
                 if (state == S.SLEEP) { pose(armA, 3f, 1f, 0f, dt); pose(armB, 3f, 1f, 0f, dt) }
-                if ((standPlat != null && physics) || onCamera) tShift = Spec.SEAT_DROP
+                if (standPlat != null && physics) tShift = Spec.SEAT_DROP
             }
             floorSit -> {
                 tSit = 1f
@@ -1551,65 +1021,36 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val run = speed > 120f * d
                 val aw = if (run) 34f else 20f
                 val lw = if (run) 38f else 26f
-                pose(armA, s * aw, 0.25f, 1f, dt); pose(armB, -s * aw, 0.25f, 1f, dt)
+                pose(armA, s * aw, 0.25f, 1f, dt, 10f + 8f * abs(s)); pose(armB, -s * aw, 0.25f, 1f, dt, 10f + 8f * abs(s))
                 pose(legA, s * lw, 0.15f, 1f, dt); pose(legB, -s * lw, 0.15f, 1f, dt)
                 tLA = max(0f, s) * (if (run) 14f else 9f); tLB = max(0f, -s) * (if (run) 14f else 9f)
                 tRock = s * (if (run) 4f else 2f) * (1f - side)
                 tBob = abs(s) * (if (run) 7f else 4f)
             }
             else -> {
-                pose(armA, 5f + sin(t * 1.6f) * 2f, 1f, 0f, dt); pose(armB, 5f + sin(t * 1.6f + 1f) * 2f, 1f, 0f, dt)
+                if (evilPhase == 2) {                        // evil: arms bent up like claws
+                    pose(armA, 45f + sin(t * 5f) * 8f, 1f, 0.2f, dt, 40f); pose(armB, 45f + sin(t * 5f + 1f) * 8f, 1f, 0.2f, dt, 40f)
+                } else {
+                    pose(armA, 5f + sin(t * 1.6f) * 2f, 1f, 0f, dt); pose(armB, 5f + sin(t * 1.6f + 1f) * 2f, 1f, 0f, dt)
+                }
                 pose(legA, 0f, 1f, 0f, dt); pose(legB, 0f, 1f, 0f, dt)
             }
         }
-        danceAmp = lerp(danceAmp, 0.6f + 0.4f * danceEnergy, dt * 2f)
-        if (dancing) { tBob *= danceAmp; tRock *= danceAmp }          // livelier music = bigger moves
         if (bumpT > 0f) { pose(armA, 60f, 1f, 0.2f, dt); pose(armB, 60f, 1f, 0.2f, dt) }
         liftA = lerp(liftA, tLA, dt * 25f); liftB = lerp(liftB, tLB, dt * 25f)
         rock = lerp(rock, tRock, dt * 12f); bob = lerp(bob, tBob, dt * 20f)
-        // the hands trail behind the arms and get shoved by his own acceleration (start walking: they swing back)
-        val bvxNow = (cx - prevArmCx) / max(dt, 0.001f)
-        prevArmCx = cx
-        armVx = lerp(armVx, bvxNow, min(1f, dt * 20f))
-        val acc = ((armVx - prevArmVx) / max(dt, 0.001f) / d).coerceIn(-1800f, 1800f)
-        prevArmVx = armVx
-        val aay = abs(yaw).coerceIn(0f, 180f)
-        val psiArm = rad(if (yaw < 0f) -aay else aay)
-        val rA = armA.rot(psiArm, 0f, -1f)
-        val rB = armB.rot(psiArm, 0f, 1f)
-        armA.stepLag(rA, dt, acc * 3f * cos(rad(rA)))
-        armB.stepLag(rB, dt, acc * 3f * cos(rad(rB)))
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
         shift = lerp(shift, tShift, dt * 10f)
-        couchAmt = if (state == S.WATCH) min(1f, couchAmt + dt * 1.6f) else max(0f, couchAmt - dt * 2.5f)
-        zoom = lerp(zoom, if (state == S.BIT && bit == Bit.TAPGLASS && stateT > 0.4f && stateT < 4.0f) 1f else 0f, min(1f, dt * 5f))
-        bananaAmt = lerp(bananaAmt, if (state == S.BIT && bit == Bit.BANANA && stateT > 0.5f && stateT < 4.7f) 1f else 0f, min(1f, dt * 10f))
-        flush = lerp(flush, if (state == S.TANTRUM) 1f else 0f, min(1f, dt * 3f))
-        pulse = max(0f, pulse - dt * 4.5f)
-        if (state == S.TANTRUM) { shakeX = rnd(-1f, 1f) * 2.2f * d; shakeY = rnd(-1f, 1f) * 1.5f * d } else { shakeX *= 0.5f; shakeY *= 0.5f }
-        tint = when {
-            flush > 0.08f -> 1 + (flush * 3.99f).toInt().coerceIn(0, 3)
-            couchAmt > 0.5f -> 5 + ((sin(t * 2.3f) + sin(t * 5.9f) + 2f) / 4f * 2.99f).toInt().coerceIn(0, 2)
-            else -> 0
-        }
+        armA.solve(Spec.AXIS - Spec.ARM_LAT * cs, Spec.SHOULDER_Y, psi, dt)
+        armB.solve(Spec.AXIS + Spec.ARM_LAT * cs, Spec.SHOULDER_Y, psi, dt)
 
-        // face --------------------------------------------------------------------------------------------
-        val m = effMood()
-        if (state == S.TAUNT) {
-            lookTx = sin(t * 9f) * 0.9f; lookTy = -0.25f           // eyes rolling around
-        } else if (state == S.CLIMB) {
-            lookTx = climbDir * 0.6f; lookTy = -0.7f
-        } else if (state == S.CRY) {
-            lookTx = 0f; lookTy = 0.45f                            // eyes down, full of tears
-        } else if (state == S.TANTRUM) {
-            lookTx = sin(t * 20f) * 0.5f; lookTy = 0f
-        } else if (state == S.WATCH || (state == S.BIT && bit == Bit.TAPGLASS)) {
-            lookTx = 0f; lookTy = -0.05f                           // looking straight at the screen / at you
-        } else if (dancing) {
-            lookTx = alt * 0.7f; lookTy = -0.1f
-        } else if (followActive || state == S.DRAGGED) {
+        // face -----------------------------------------------------------------------------------------------
+        val m = mood0
+        if (followActive || state == S.DRAGGED) {
             lookTx = ((fingerX - cx) / (bodyH * 0.8f)).coerceIn(-1f, 1f)
             lookTy = ((fingerY - cy) / (bodyH * 0.8f)).coerceIn(-1f, 1f)
+        } else if (state == S.WATCH && watchSub != 3) {
+            lookTx = 0f + sin(t * 0.7f) * 0.25f; lookTy = -0.35f          // staring at the screen
         } else if (moving) {
             lookTx = facing * 0.7f; lookTy = 0f
         } else {
@@ -1629,7 +1070,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         var gS = 0.5f       // mouth: smile (+) / frown (-)
         var gO = 0.12f      // mouth: open amount
         var gW = 1f         // mouth: width
-        var gT = 0f         // tongue sticking out
         when (m) {
             Mood.HAPPY -> { gTop = 0.15f; gBot = 0.24f; gIris = 1.05f; gS = 0.9f; gO = if (state == S.RUN) 0.45f else 0.22f; gW = 1.05f }
             Mood.CURIOUS -> { gTop = 0.08f; gBot = 0.06f; gS = 0.15f; gO = 0.3f; gW = 0.55f }
@@ -1638,43 +1078,28 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             Mood.SLEEPY -> { gTop = 0.5f; gBot = 0.28f; gS = 0f; gO = 0.05f; gW = 0.65f }
             Mood.ANGRY -> { gTop = 0.3f; gBot = 0.1f; gTilt = 0.22f; gIris = 0.95f; gS = -0.85f; gO = 0.25f; gW = 1.0f }
             Mood.OUCH -> { gTop = 0.55f; gBot = 0.5f; gS = -0.55f; gO = 0.2f; gW = 0.9f }
-            Mood.SILLY -> { gTop = 0.34f; gBot = 0.30f; gIris = 1.1f; gS = 1f; gO = 0.9f; gW = 1.2f; gT = 1f }
-            Mood.SAD -> { gTop = 0.36f; gBot = 0.08f; gTilt = -0.26f; gIris = 1.12f; gS = -0.62f; gO = 0.12f; gW = 0.78f }
-            Mood.CRYING -> { gTop = 0.44f; gBot = 0.2f; gTilt = -0.3f; gIris = 1.15f; gS = -0.95f + 0.1f * sin(t * 35f); gO = 0.55f + 0.3f * abs(sin(t * 8f)); gW = 1.1f }
-            Mood.FURIOUS -> { gTop = 0.4f; gBot = 0.1f; gTilt = 0.3f; gIris = 0.8f; gS = -1f; gO = 0.6f + 0.3f * sin(t * 28f); gW = 1.28f }
-            Mood.LAUGHING -> { gTop = 0.4f; gBot = 0.42f; gIris = 0.9f; gS = 1f; gO = 0.8f + 0.15f * sin(t * 16f); gW = 1.25f }
-            Mood.MUNCHING -> { gTop = 0.3f; gBot = 0.3f; gS = 0.6f; gO = 0.25f + 0.25f * abs(sin(chewT * 9f)); gW = 0.95f }
+            Mood.LAUGH -> {                                   // eyes squeezed shut, huge open mouth, like the popcorn clip
+                gTop = 0.46f; gBot = 0.52f; gIris = 1f; gS = 1f; gO = 0.9f + 0.1f * sin(t * 13f); gW = 1.3f
+                tongueUp = 0.5f + 0.5f * sin(t * 10f)
+            }
+            Mood.CRY -> {
+                gTop = 0.5f; gBot = 0.45f; gTilt = -0.2f; gS = -0.8f; gO = 0.55f + 0.3f * sob; gW = 1.15f
+                tongueUp = sob
+            }
+            Mood.EVIL -> { gTop = 0.3f; gBot = 0.12f; gTilt = 0.25f; gIris = 0.6f; gS = 0.75f; gO = 0.5f + 0.12f * sin(t * 9f); gW = 1.15f }
         }
+        if (state == S.WATCH && watchSub == 0) { gS = 0.6f; gW = 0.9f; gO = if (chewing) 0.12f + 0.3f * (sin(t * 14f) * 0.5f + 0.5f) else 0.12f }
         if (state == S.SLEEP) { gTop = 0.56f; gBot = 0.56f; gS = 0f; gO = 0.1f + 0.06f * sin(t * 2f); gW = 0.5f }
         if (state == S.WAKE) { gS = 0f; gO = max(0.1f, sin(stateT * PI_F / 1.6f)); gW = 0.8f }
-        if (state == S.BIT) {
-            val tt = stateT
-            when (bit) {
-                Bit.BANANA -> if (tt > 2.0f && tt < 4.6f) { gO = 0.12f + 0.55f * max(0f, sin(tt * 5.5f)); gS = 0.7f; gW = 0.95f }
-                Bit.PEEKABOO -> if (tt >= 1.8f) { gTop = 0f; gBot = 0f; gIris = 1.2f; gS = 1f; gO = 0.75f; gW = 1.2f }
-                Bit.TAPGLASS -> { gTop = 0.05f; gBot = 0.05f; gIris = 1.2f; gS = 0.1f; gO = 0.25f; gW = 0.6f }
-                Bit.SNEEZE -> {
-                    if (tt < 1.4f) { gTop = 0.42f; gBot = 0.4f; gS = 0f; gO = 0.35f + tt * 0.3f; gW = 0.9f }
-                    else if (tt < 2.2f) { gTop = 0.55f; gBot = 0.5f; gS = -0.3f; gO = 1f; gW = 1.3f }
-                }
-                Bit.HICCUP -> { gTop = 0.1f; gBot = 0.1f; gS = 0.2f; gO = 0.2f + pulse * 0.6f; gW = 0.8f }
-                Bit.BUM -> if (tt >= 3.6f) { gS = 1f; gO = 0.5f; gW = 1.1f }
-            }
-        }
-        if (dancing) {                                   // grinning and chomping to the beat
-            gTop = 0.12f; gBot = 0.3f; gIris = 1.05f; gS = 1f
-            gO = 0.35f + 0.6f * beatPulse; gW = 1.15f
-            if (style == 3) gT = 1f
-        }
+        if (m != Mood.LAUGH && m != Mood.CRY) tongueUp = lerp(tongueUp, 0f, dt * 6f)
         val bl = if (blinkLeft > 0f) 1f else 0f
         lidTop = lerp(lidTop, lerp(gTop, 0.52f, bl), dt * 24f)
         lidBot = lerp(lidBot, lerp(gBot, 0.52f, bl), dt * 24f)
         lidTilt = lerp(lidTilt, gTilt, dt * 12f)
         irisScale = lerp(irisScale, gIris, dt * 10f)
         mouthS = lerp(mouthS, gS, dt * 12f)
-        mouthO = lerp(mouthO, gO, dt * (if (dancing) 22f else 12f))
+        mouthO = lerp(mouthO, gO, dt * 12f)
         mouthW = lerp(mouthW, gW, dt * 12f)
-        tongue = lerp(tongue, gT, dt * 14f)
     }
 
     private fun keyboardCheck() {
@@ -1689,21 +1114,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
-    private val winWatch = (bodyH * 2.0f).toInt()
     private fun desiredWin(): Int = when {
+        physics -> winFull
+        state == S.DRAGGED || state == S.SNAP || state == S.FALLEN || state == S.GETUP || evilAmt > 0.02f -> winDrag
         state == S.WATCH || couchAmt > 0.02f -> winWatch
-        physics && !onCamera -> winFull
-        else -> winSmall
+        else -> winPin
     }
 
     private fun pushWindow() {
         val side = desiredWin()
-        val fx0 = cx - side / 2f
-        val fy0 = cy - side / 2f
-        val x = floor(fx0).toInt()
-        val y = floor(fy0).toInt()
-        subX = fx0 - x                      // the window sits on whole pixels: draw him the leftover fraction inside it
-        subY = fy0 - y
+        val x = (cx - side / 2f).toInt()
+        val y = (cy - side / 2f).toInt()
         if (x != lastX || y != lastY || side != lastSide) {
             lastX = x; lastY = y; lastSide = side
             host?.layout(x, y, side)
@@ -1716,7 +1137,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val ry = e.rawY
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lonely = 0f
                 downX = rx; downY = ry
                 downTime = SystemClock.uptimeMillis()
                 fingerX = rx; fingerY = ry
@@ -1727,7 +1147,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val ey = (ry - cy) / (halfH * 1.15f)
                 if (ex * ex + ey * ey <= 1f) {
                     touch = T.PENDING
-                } else if (physics && !onCamera) {
+                } else if (physics) {
                     touch = T.FOLLOW                 // inside the ring: he runs to your finger
                     followActive = true
                     goal = null
@@ -1768,7 +1188,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
 
     private val ER = Spec.HRY
-    private val LEFT_K = 48f / 84f      // a left turn of 84 "app degrees" is the left-turning sprite at -48 (the mirror image of 84 to the right)
     private val pBase = paint(0xFF26262C.toInt())
     private val pSclera = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
@@ -1797,9 +1216,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val pLip = paint(0x883A160E.toInt(), Paint.Style.STROKE, 1.8f)
     private val pTongue = paint(0xFFC4505E.toInt())
     private val pTeeth = paint(0xFFEDEBE4.toInt())
-    private val pTongueEdge = paint(0x88802030.toInt(), Paint.Style.STROKE, 2.2f)
-    private val pTongueLine = paint(0xFF8E2F3E.toInt(), Paint.Style.STROKE, 2.6f)
-    private val pTongueShine = paint(0x55FFFFFF)
     private val pStar = paint(0xFFFFF176.toInt())
     private val pDrop = paint(0xCC7EC8FF.toInt())
     private val pAnger = paint(0xFFE53935.toInt(), Paint.Style.STROKE, 3f)
@@ -1815,589 +1231,150 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var fx = 0f
     private var fy = 0f
 
-    // ---- particles, speech bubble, colour tints -----------------------------------------------------------------------------------
-    private val parts = Array(72) { Part() }
-    private var partNext = 0
-    private val rf2 = RectF()
-    private val bubblePath = Path()
-    private val pTear = paint(0xDD6EC1FF.toInt())
-    private val pTearHi = paint(0xAAFFFFFF.toInt())
-    private val pSteam = paint(0xFFFFFFFF.toInt())
-    private val pSpark = paint(0xFFFFE066.toInt())
-    private val pRing = paint(0xFFFFFFFF.toInt(), Paint.Style.STROKE, 3f)
-    private val pHeartText = paint(0xFFFF4D6D.toInt()).apply { textAlign = Paint.Align.CENTER }
-    private val pBubble = paint(0xFFFFFFFF.toInt())
-    private val pBubbleLine = paint(0xFF2A2A33.toInt(), Paint.Style.STROKE, 2f)
-    private val pBText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF202028.toInt(); typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textAlign = Paint.Align.CENTER
-    }
-
-    // 1..4: more and more red in the face (tantrum), 5..7: the cool flicker of a screen (watching)
-    private val tintF: Array<ColorMatrixColorFilter?> = Array(8) { i ->
-        when {
-            i == 0 -> null
-            i <= 4 -> {
-                val f = i / 4f
-                ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                    1f + 0.03f * f, 0f, 0f, 0f, 0f,
-                    0f, 1f - 0.20f * f, 0f, 0f, 0f,
-                    0f, 0f, 1f - 0.14f * f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f)))
-            }
-            else -> {
-                val f = (i - 4) / 3f
-                ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                    1f - 0.10f * f, 0f, 0f, 0f, 0f,
-                    0f, 1f - 0.04f * f, 0f, 0f, 0f,
-                    0f, 0f, 1f + 0.06f * f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f)))
-            }
-        }
-    }
-
-    private fun spawn(type: Int, x: Float, y: Float, vx: Float, vy: Float, life: Float, size: Float = 1f) {
-        val p = parts[partNext]
-        partNext = (partNext + 1) % parts.size
-        p.type = type; p.x = x; p.y = y; p.vx = vx; p.vy = vy
-        p.life = life; p.max = life; p.size = size
-        p.rot = Random.nextFloat() * 360f; p.vr = (Random.nextFloat() - 0.5f) * 500f
-    }
-
-    private fun updateParts(dt: Float) {
-        for (p in parts) {
-            if (p.type < 0) continue
-            p.life -= dt
-            if (p.life <= 0f) { p.type = -1; continue }
-            when (p.type) {
-                P_TEAR, P_KERNEL, P_PEEL -> { p.vy += 1900f * d * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt }
-                P_STEAM -> { p.x += p.vx * dt; p.y += p.vy * dt; p.size += dt * 1.3f }
-                P_HEART -> { p.x += sin(p.life * 6f) * 22f * d * dt; p.y += p.vy * dt }
-                P_SPARK -> { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96f; p.vy *= 0.96f }
-                P_RING -> p.size += dt * 3.2f
-            }
-        }
-    }
-
-    /** A prop sprite centred at window position (x, y); [lw] x [lh] is its logical size. */
-    private fun drawPropWin(c: Canvas, b: Bitmap, x: Float, y: Float, lw: Float, lh: Float, rot: Float, scale: Float) {
-        c.save()
-        c.translate(x, y)
-        if (rot != 0f) c.rotate(rot)
-        val w = lw * k * scale
-        val h = lh * k * scale
-        rf2.set(-w / 2f, -h / 2f, w / 2f, h / 2f)
-        c.drawBitmap(b, null, rf2, bp)
-        c.restore()
-    }
-
-    private fun drawParts(c: Canvas) {
-        for (p in parts) {
-            if (p.type < 0) continue
-            val a = (p.life / p.max).coerceIn(0f, 1f)
-            when (p.type) {
-                P_TEAR -> {
-                    val r = 3.6f * d * p.size
-                    c.drawOval(p.x - r * 0.8f, p.y - r * 1.2f, p.x + r * 0.8f, p.y + r * 1.2f, pTear)
-                    c.drawCircle(p.x - r * 0.25f, p.y - r * 0.4f, r * 0.26f, pTearHi)
-                }
-                P_KERNEL -> bKernel?.let { drawPropWin(c, it, p.x, p.y, 28f, 28f, p.rot, 0.9f * p.size) }
-                P_PEEL -> bPeel?.let { drawPropWin(c, it, p.x, p.y, 120f, 70f, p.rot, 0.5f * p.size) }
-                P_STEAM -> { pSteam.alpha = (150 * a).toInt(); c.drawCircle(p.x, p.y, 4.5f * d * p.size, pSteam) }
-                P_HEART -> { pHeartText.alpha = (255 * a).toInt(); pHeartText.textSize = 14f * d * p.size; c.drawText("\u2665", p.x, p.y, pHeartText) }
-                P_SPARK -> { pSpark.alpha = (255 * a).toInt(); c.drawCircle(p.x, p.y, 2.6f * d * p.size * (0.4f + 0.6f * a), pSpark) }
-                P_RING -> { pRing.alpha = (210 * a).toInt(); c.drawCircle(p.x, p.y, 6f * d * p.size, pRing) }
-            }
-        }
-    }
-
-    private val gibberish = arrayOf("Bello!", "Banana!", "Poopaye!", "Tulaliloo!", "Papoy!", "Bee-do bee-do!", "Kampai!", "Gelato!", "Tank yu!", "Para tu!", "Ba-na-na!", "Underwear!")
-    private val cries = arrayOf("Waaah!", "Bwaaa!", "Uwaaah!", "Hnnn...", "Poopaye?")
-    private val rants = arrayOf("Aaargh!", "Bababa!", "NOOO!", "Grrr!!", "Poca poca!")
-
-    /** A speech bubble over his head. Quiet lines don't interrupt one that is still being said unless [force]. */
-    private fun say(text: String, dur: Float = 2.2f, force: Boolean = false) {
-        if (!speech) return
-        if (!force && bubbleT > 0.6f) return
-        bubble = text; bubbleT = dur; bubbleDur = dur
-    }
-
-    private fun drawBubble(c: Canvas) {
-        if (bubbleT <= 0f || bubble.isEmpty()) return
-        val fadeIn = ((bubbleDur - bubbleT) / 0.15f).coerceIn(0f, 1f)
-        val fadeOut = (bubbleT / 0.3f).coerceIn(0f, 1f)
-        val a = min(fadeIn, fadeOut)
-        var ts = 13f * d
-        pBText.textSize = ts
-        var tw = pBText.measureText(bubble)
-        val maxW = width - 8f * d
-        if (tw + 16f * d > maxW) {
-            ts = max(8f * d, ts * (maxW - 16f * d) / tw)
-            pBText.textSize = ts
-            tw = pBText.measureText(bubble)
-        }
-        val bw = min(tw + 16f * d, maxW)
-        val bh = ts + 12f * d
-        toWin(Spec.AXIS, 26f)
-        val hx = fx
-        val hy = fy
-        val cxp = hx.coerceIn(bw / 2f + 2f * d, width - bw / 2f - 2f * d)
-        var bottom = hy - 7f * d + sin(t * 5f) * 1.2f * d
-        if (bottom - bh < 2f * d) bottom = bh + 2f * d
-        val pop = 0.8f + 0.2f * fadeIn
-        val l = cxp - bw / 2f * pop
-        val r = cxp + bw / 2f * pop
-        val tp = bottom - bh * pop
-        pBubble.alpha = (255 * a).toInt(); pBubbleLine.alpha = (255 * a).toInt(); pBText.alpha = (255 * a).toInt()
-        rf.set(l, tp, r, bottom)
-        c.drawRoundRect(rf, 9f * d, 9f * d, pBubble)
-        val tx = hx.coerceIn(l + 10f * d, r - 10f * d)
-        bubblePath.reset()
-        bubblePath.moveTo(tx - 5f * d, bottom - 1f)
-        bubblePath.lineTo(tx + 1f * d, min(bottom + 7f * d, max(bottom, hy - 1f)))
-        bubblePath.lineTo(tx + 5f * d, bottom - 1f)
-        c.drawPath(bubblePath, pBubble)
-        c.drawRoundRect(rf, 9f * d, 9f * d, pBubbleLine)
-        c.drawText(bubble, cxp, tp + bh * pop / 2f + ts * 0.35f, pBText)
-    }
-
-    private fun easeOutBounce(x: Float): Float {
-        val n = 7.5625f
-        val dd = 2.75f
-        return when {
-            x < 1f / dd -> n * x * x
-            x < 2f / dd -> { val u = x - 1.5f / dd; n * u * u + 0.75f }
-            x < 2.5f / dd -> { val u = x - 2.25f / dd; n * u * u + 0.9375f }
-            else -> { val u = x - 2.625f / dd; n * u * u + 0.984375f }
-        }
-    }
-
-    // ---- personality: crying, tantrums, silly bits, couch ---------------------------------------------------------------------------
-    private fun canAct() = state in danceOk || state == S.FOLLOW || state == S.GETUP
-
-    /** Called from the settings screen / the service. */
-    fun perform(action: String) {
-        when (action) {
-            "cry" -> startCry()
-            "tantrum" -> startTantrum()
-            "silly" -> startBit(null)
-        }
-    }
-
-    fun setPersonality(moodyOn: Boolean, speechOn: Boolean) {
-        moody = moodyOn
-        speech = speechOn
-        if (!speechOn) bubbleT = 0f
-    }
-
-    fun setWatch(on: Boolean) {
-        watchWanted = on
-        if (on && state != S.WATCH) startWatch()
-        else if (!on && state == S.WATCH && stateT > 1f) endWatch()
-    }
-
-    private fun startCry() {
-        if (!canAct()) return
-        goal = null; danceHold = 4f; actionDur = rnd(5.5f, 8f); lonely = 0f; tearT = 0f
-        setState(S.CRY)
-        say(cries.random(), 1.8f, true)
-    }
-
-    private fun startTantrum() {
-        if (!canAct()) return
-        goal = null; danceHold = 4f; actionDur = rnd(3.8f, 5.2f); annoy = 0f; stompT = 0f; steamT = 0f
-        setState(S.TANTRUM)
-        say(rants.random(), 1.4f, true)
-    }
-
-    private fun startBit(b: Bit?) {
-        if (!canAct()) return
-        bit = b ?: Bit.values().random()
-        bitFlag = 0; goal = null; danceHold = 2f
-        actionDur = when (bit) {
-            Bit.BANANA -> 7.4f
-            Bit.PEEKABOO -> 3.8f
-            Bit.BUM -> 4.4f
-            Bit.TAPGLASS -> 4.6f
-            Bit.SNEEZE -> 3.6f
-            Bit.HICCUP -> 4f
-        }
-        setState(S.BIT)
-    }
-
-    private fun endAct() {
-        val wasCry = state == S.CRY
-        setState(if (pinned) S.PERCH else if (followActive) S.FOLLOW else S.IDLE)
-        if (wasCry) say("*sniff*", 1.4f)
-    }
-
-    private fun comfort() {
-        for (i in 0 until 4) {
-            toWin(Spec.AXIS + rnd(-60f, 60f), 40f)
-            spawn(P_HEART, fx, fy, 0f, -rnd(40f, 80f) * d, 1.4f, rnd(0.8f, 1.3f))
-        }
-        say("Hehe!", 1.6f, true)
-        setState(if (pinned) S.PERCH else S.IDLE)
-        if (!pinned) hop()
-    }
-
-    /** One-off events of a silly bit, by time. */
-    private fun once(mask: Int): Boolean {
-        if ((bitFlag and mask) != 0) return false
-        bitFlag = bitFlag or mask
-        return true
-    }
-
-    private fun spawnTear() {
-        val side = if (Random.nextBoolean()) -1f else 1f
-        toWin(lastHoleCx + side * max(8f, lastHoleRx) * 0.6f, Spec.HY + Spec.HRY * 0.85f)
-        spawn(P_TEAR, fx, fy, side * rnd(10f, 60f) * d, rnd(-60f, 20f) * d, rnd(0.7f, 1.1f), rnd(0.8f, 1.3f))
-    }
-
-    private fun spawnSteam() {
-        val side = if (Random.nextBoolean()) -1f else 1f
-        toWin(Spec.AXIS + side * 70f, 60f)
-        spawn(P_STEAM, fx, fy, side * rnd(10f, 35f) * d, -rnd(40f, 90f) * d, 0.8f, 0.6f)
-    }
-
-    private fun bitStep(dt: Float) {
-        when (state) {
-            S.CRY -> {
-                tearT -= dt
-                if (tearT <= 0f) { tearT = 0.09f; spawnTear() }
-                if (stateT > 1.2f && bubbleT <= 0f && Random.nextFloat() < dt * 0.5f) say(cries.random(), 1.5f)
-            }
-            S.TANTRUM -> {
-                steamT -= dt
-                if (steamT <= 0f) { steamT = 0.11f; spawnSteam() }
-                stompT -= dt
-                if (stompT <= 0f) { stompT = 0.48f; squash = -0.10f; squashV = 0f }        // every stomp thumps
-                if (bubbleT <= 0f && Random.nextFloat() < dt * 0.9f) say(rants.random(), 1.2f)
-            }
-            S.BIT -> bitScript()
-            else -> {}
-        }
-    }
-
-    private fun bitScript() {
-        val tt = stateT
-        when (bit) {
-            Bit.BANANA -> {
-                if (tt > 0.5f && once(1)) say("Banana!", 1.6f, true)
-                if (tt > 4.7f && once(2)) {                                   // eaten: the peel goes flying
-                    toWin(Spec.AXIS + 30f, 230f)
-                    spawn(P_PEEL, fx, fy, rnd(60f, 140f) * d, -rnd(300f, 420f) * d, 1.2f, 1f)
-                    say("Mmmm!", 1.3f, true)
-                }
-                if (tt > 5.6f && once(4)) say("Ba-na-na!", 1.6f, true)
-            }
-            Bit.PEEKABOO -> if (tt > 1.8f && once(1)) {
-                say("Bello!", 1.6f, true)
-                for (i in 0 until 6) { toWin(Spec.AXIS + rnd(-90f, 90f), rnd(40f, 200f)); spawn(P_SPARK, fx, fy, rnd(-90f, 90f) * d, rnd(-90f, 40f) * d, 0.7f, 1f) }
-            }
-            Bit.BUM -> {
-                if (tt > 0.9f && once(1)) say("Hehe!", 1.6f, true)
-                if (tt > 3.7f && once(2)) say("Poopaye!", 1.6f, true)
-            }
-            Bit.TAPGLASS -> {
-                if (tt > 0.9f && once(1)) say("Bello?", 1.6f, true)
-                val kn = ((tt - 0.8f) / 0.62f).toInt()
-                if (tt > 0.8f && kn in 0..4 && kn >= bitFlag / 16) {          // a ripple on the glass for every knock
-                    bitFlag = (kn + 1) * 16 or (bitFlag and 15)
-                    toWin(Spec.AXIS + 25f, 215f)
-                    spawn(P_RING, fx, fy, 0f, 0f, 0.6f, 1f)
-                    pulse = 1f
-                }
-                if (tt > 3.9f && once(2)) say("Papoy?", 1.4f, true)
-            }
-            Bit.SNEEZE -> {
-                if (tt > 0.3f && once(1)) say("Ah...", 1.2f, true)
-                if (tt > 1.4f && once(2)) {
-                    say("ACHOO!", 1.2f, true)
-                    squash = -0.22f; squashV = 0f
-                    toWin(Spec.AXIS + 20f, 235f)
-                    for (i in 0 until 8) spawn(P_SPARK, fx, fy, rnd(-160f, 160f) * d, rnd(-60f, 120f) * d, 0.5f, 0.8f)
-                }
-                if (tt > 2.4f && once(4)) say("*sniff*", 1.2f, true)
-            }
-            Bit.HICCUP -> {
-                val n = (tt / 0.95f).toInt()
-                if (n > bitFlag && tt < actionDur - 0.4f) {
-                    bitFlag = n
-                    pulse = 1f
-                    squash = -0.12f; squashV = 0f
-                    say("Hic!", 0.6f, true)
-                }
-            }
-        }
-    }
-
-    private fun startWatch() {
-        if (!(canAct() || state == S.CRY || state == S.TANTRUM || state == S.BIT || state == S.TAUNT)) return
-        goal = null
-        watchAct = 0; watchActT = 0f; watchNext = rnd(3f, 5f); chewT = 0f; prevCyc = 0f
-        val half = bodyH * 0.62f
-        watchCx = cx.coerceIn(half, max(half, screenW - half))        // keep the whole couch on screen
-        setState(S.WATCH)
-        say("Popcorn!", 1.8f, true)
-    }
-
-    private fun endWatch() {
-        quietLeave = true
-        setState(if (pinned) S.PERCH else S.IDLE)
-        quietLeave = false
-        say("Bello!", 1.6f, true)
-        if (!pinned) hop()
-    }
-
-    private fun watchPoked() {
-        watchAct = 4; watchActT = 0f; watchNext = 3.8f; prevCyc = 0f
-        for (i in 0 until 3) {
-            toWin(Spec.AXIS + rnd(-50f, 50f), 40f)
-            spawn(P_HEART, fx, fy, 0f, -rnd(40f, 80f) * d, 1.3f, 1f)
-        }
-        say("Bello!", 1.6f, true)
-    }
-
-    private fun watchBrain(dt: Float) {
-        cx = lerp(cx, watchCx, min(1f, dt * 4f))
-        if (!watchWanted && stateT > 1.2f) { endWatch(); return }
-        chewT += dt
-        watchActT += dt
-        watchNext -= dt
-        if (watchNext <= 0f) pickWatchAct()
-    }
-
-    private fun pickWatchAct() {
-        val r = Random.nextFloat()
-        watchAct = when {
-            r < 0.34f -> 0       // eat popcorn
-            r < 0.46f -> 1       // laugh
-            r < 0.56f -> 2       // gasp
-            r < 0.66f -> 3       // cheer
-            r < 0.76f -> 4       // look back at you
-            r < 0.88f -> 5       // throw popcorn
-            else -> 6            // doze off
-        }
-        watchActT = 0f
-        prevCyc = 0f
-        watchNext = when (watchAct) {
-            0 -> rnd(3.5f, 6f)
-            4 -> 3.4f
-            6 -> rnd(4f, 6f)
-            else -> rnd(2.2f, 3.4f)
-        }
-        when (watchAct) {
-            1 -> say(arrayOf("Hehehe!", "Hahaha!", "Ha ha ha!").random(), 1.6f)
-            2 -> say("Ooooh!", 1.4f)
-            3 -> say(arrayOf("Yeeey!", "Banana!", "Wooo!").random(), 1.5f)
-            4 -> say("Bello?", 1.6f)
-            6 -> say("Zzz...", 1.8f)
-        }
-    }
-
-    /** Window position of the popcorn bucket's opening (sets fx, fy). */
-    private fun bucketWin() {
-        val e = easeOutBounce(couchAmt.coerceIn(0f, 1f))
-        val oy = height / 2f + subY + (COUCH_TOP - Spec.FH / 2f) * k - (1f - e) * bodyH * 1.1f
-        fx = width / 2f + subX + (BUCKET_X - COUCH_W / 2f) * k
-        fy = oy + (BUCKET_BOTTOM - 130f + 12f) * k
-    }
-
-    private fun drawCouch(c: Canvas) {
-        val couch = bCouch ?: return
-        val e = easeOutBounce(couchAmt.coerceIn(0f, 1f))
-        val a = (couchAmt * 3f).coerceIn(0f, 1f)
-        val ox = width / 2f + subX
-        val oy = height / 2f + subY + (COUCH_TOP - Spec.FH / 2f) * k - (1f - e) * bodyH * 1.1f
-        bp.alpha = (255 * a).toInt()
-        rf2.set(ox - COUCH_W / 2f * k, oy, ox + COUCH_W / 2f * k, oy + COUCH_H * k)
-        c.drawBitmap(couch, null, rf2, bp)
-        bBucket?.let {
-            val bx = ox + (BUCKET_X - COUCH_W / 2f) * k
-            rf2.set(bx - 48f * k, oy + (BUCKET_BOTTOM - 130f) * k, bx + 48f * k, oy + BUCKET_BOTTOM * k)
-            c.drawBitmap(it, null, rf2, bp)
-        }
-        bp.alpha = 255
-    }
-
     private fun toWin(px: Float, py: Float) {
         val dx = (px - Spec.FW / 2f) * k
         val dy = (py - Spec.FH / 2f) * k
         val ca = cos(angle); val sa = sin(angle)
-        fx = width / 2f + subX + dx * ca - dy * sa
-        fy = height / 2f + subY + dx * sa + dy * ca
+        fx = width / 2f + dx * ca - dy * sa
+        fy = height / 2f + dx * sa + dy * ca
     }
 
     override fun onDraw(c: Canvas) {
-        if (!ready) return
-        // the window is still being resized (it lands a frame after we ask): skip that one odd frame instead of drawing it misplaced
-        // (never more than a few frames in a row, in case the system gives the window a slightly different size)
-        if (lastSide != 0 && (width != lastSide || height != lastSide)) {
-            if (sizeSkip < 6) { sizeSkip++; return }
-        } else {
-            sizeSkip = 0
-        }
         val m = effMood()
-        // He turns for real, both ways: there is no mirroring any more, so the light always comes from his upper left
-        // and the goggle sweeps smoothly across his face when he turns through the front view.
-        val flip = yaw < 0f
-        val ay = abs(yaw).coerceIn(0f, 180f)                            // 180 = his back
-        val spriteYaw = if (flip) -min(ay, 90f) * LEFT_K else ay        // turning left uses the real left-turning sprites
-        val fi = frameFor(spriteYaw)
-        lastHoleCx = Spec.HOLE_CX[fi]
-        lastHoleRx = Spec.HOLE_RX[fi]
-        val psi = rad(if (flip) -ay else ay)                            // signed turn, for the limbs
+        val mirror = yaw < 0f
+        val ay = abs(yaw).coerceIn(0f, 89.9f)
+        val fi = ay / 90f * (Spec.FRAMES - 1)
+        val i0 = min(floor(fi).toInt(), Spec.FRAMES - 2)
+        val fr = fi - i0
+        val psi = rad(ay)
         val cs = cos(psi)
-        // arm/leg A stays on the picture's left and B on the right, so nothing jumps across when he turns through the front view;
-        // only which arm is nearer to us changes
-        val sdA = -1f
-        val sdB = 1f
-        val body = bBody[fi] ?: return
-        val under = bUnder[fi] ?: return
-        val shoe = bShoe[fi] ?: return
-        val legBmp = bLeg ?: return
-        val armBmp = bArm ?: return
 
         c.save()
-        c.translate(width / 2f + subX + shakeX, height / 2f + subY + shakeY)
+        c.translate(width / 2f, height / 2f)
         c.rotate(Math.toDegrees(angle.toDouble()).toFloat())
-        val kk = k * (1f + 0.12f * zoom)                                // leaning in to the glass
-        c.scale(kk, kk)
+        c.scale(k, k)
         c.translate(-Spec.FW / 2f, -Spec.FH / 2f)
         // squash & stretch around his feet
         c.translate(Spec.FW / 2f, Spec.FH)
         c.scale(1f - squash * 0.6f, 1f + squash)
         c.translate(-Spec.FW / 2f, -Spec.FH)
         c.translate(0f, shift + sitAmt * 52f)
-        bp.colorFilter = tintF[tint]                                    // red in the face when furious, the cool flicker of a screen on the couch
+        if (mirror) c.scale(-1f, 1f, Spec.AXIS, 0f)
+
+        if (couchAmt > 0.02f) drawCouch(c)
 
         // far leg, near leg
-        drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
-        drawLeg(c, legA, sdA, sdA * Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
+        drawLeg(c, legB, +Spec.LEG_LAT * cs, liftB, psi, i0, fr)
+        drawLeg(c, legA, -Spec.LEG_LAT * cs, liftA, psi, i0, fr)
 
         c.save()
         c.translate(0f, -bob)
         c.rotate(rock, Spec.AXIS, Spec.HIP_Y)
-        val nearFront = ay >= 22f
-        val fromBehind = ay > 110f
-        val watching = state == S.WATCH || couchAmt > 0.3f
-        val farArm = if (flip) armA else armB
-        val nearArm = if (flip) armB else armA
-        val farSd = if (flip) sdA else sdB
-        val nearSd = -farSd
-        // normally the far arm is behind the body and the near one in front once he is turned; with his hands on his face (armsOver) or
-        // seen from behind both are in front; on the couch both are behind him (the couch covers them)
-        val farBefore = watching || (!armsOver && !fromBehind)
-        val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
-        if (farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
-        if (nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
-        c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
-        drawEye(c, fi, if (flip) -1f else 1f, ay)
-        c.drawBitmap(body, null, full, bp)
-        drawMouth(c, fi)
-        if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
-        if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+        val bFront = armB.ikAmt > 0.3f
+        if (!bFront) drawArm(c, armB, +Spec.ARM_LAT * cs)         // far arm, behind the body
+        drawEye(c, i0, fr, mirror, ay)
+        pair(c, bBody[i0], bBodyP[i0], 255)
+        if (fr > 0.02f) pair(c, bBody[i0 + 1], bBodyP[i0 + 1], (255 * fr).toInt())
+        drawHair(c, i0, fr, psi)
+        drawMouth(c, i0, fr)
+        if (m == Mood.CRY) {
+            val ecx = lerp(Spec.EYE_CX[i0], Spec.EYE_CX[i0 + 1], fr)
+            props.drawTears(c, ecx, Spec.HY, ER, t, (sin(t * 3.3f) * 0.5f + 0.5f).let { it * it })
+        }
+        if (couchAmt > 0.3f) props.drawBag(c, armA.hx + 3f, armA.hy - 14f, 6f * sin(t * 2f) + (if (watchSub == 1) sin(t * 20f) * 3f else 0f), true)
+        props.drawBits(c)
+        drawArm(c, armA, -Spec.ARM_LAT * cs)                      // near arm, in front
+        if (bFront) drawArm(c, armB, +Spec.ARM_LAT * cs)
         c.restore()
         c.restore()
-        bp.colorFilter = null
-        if (couchAmt > 0.01f) drawCouch(c)
         drawFx(c, m)
     }
 
-    /** The turn-around sprite closest to [yaw] degrees (the frames are not evenly spaced: every 5 degrees up to 90, then every 10 round to his back). */
-    private fun frameFor(yaw: Float): Int {
-        var best = 0
-        var bd = Float.MAX_VALUE
-        for (i in 0 until Spec.FRAMES) {
-            val dd = abs(Spec.YAWS[i] - yaw)
-            if (dd < bd) { bd = dd; best = i }
+    /** Draws the normal sprite, the purple one, or a blend of both while he is changing. */
+    private fun pair(c: Canvas, n: Bitmap, p: Bitmap, a: Int) {
+        val e = evilVis
+        if (e < 0.02f) { bp.alpha = a; c.drawBitmap(n, null, full, bp) }
+        else if (e > 0.98f) { bp.alpha = a; c.drawBitmap(p, null, full, bp) }
+        else {
+            bp.alpha = a; c.drawBitmap(n, null, full, bp)
+            bp.alpha = (a * e).toInt(); c.drawBitmap(p, null, full, bp)
         }
-        return best
+        bp.alpha = 255
     }
 
-    // The arm is ONE sprite bent smoothly along a curve (a mesh), so it curves like rubber at the elbow instead of hinging like a pipe.
-    private val meshV = FloatArray((MESH_W + 1) * (MESH_H + 1) * 2)
-
-    private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
-
-    /** Bend of the arm [s] pixels down from the shoulder: the elbow turn [bs] around the elbow, the trailing hand [fl] towards the tip. */
-    private fun armAngle(s: Float, bs: Float, fl: Float): Float =
-        rad(bs * smooth01((s - 44f) / 76f) + fl * smooth01((s - 14f) / 160f))
-
-    private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
-        val ru = l.rot(psi, 0f, sd)
-        val bs = l.bendScreen(psi, sd)
-        val fl = l.flop(ru)
-        var hx = Spec.AXIS                                              // where the glove ends up, in the arm's own frame (for holding a banana)
-        var hy = 424f
-        var hAng = 0f
+    private fun drawArm(c: Canvas, l: Limb, dx: Float) {
+        val ax = Spec.AXIS
         c.save()
         c.translate(dx, 0f)
-        c.rotate(ru, Spec.AXIS, Spec.SHOULDER_Y)
-        if (abs(bs) < 1.5f && abs(fl) < 1.5f) {
-            c.drawBitmap(arm, null, full, bp)                           // straight: plain sprite (never flipped: the light is always upper left)
-        } else {
-            // walk the arm's centre line down from the shoulder and hang each row of the sprite on it
-            val rowH = Spec.FH / MESH_H
-            var px = Spec.AXIS
-            var py = Spec.SHOULDER_Y
-            var prevS = 0f
-            for (j in 0..MESH_H) {
-                val y = j * rowH
-                val sj = y - Spec.SHOULDER_Y
-                val nxv: Float
-                val nyv: Float
-                if (sj <= 0f) {
-                    px = Spec.AXIS; py = y; nxv = 1f; nyv = 0f
-                } else {
-                    val ds = sj - prevS
-                    val mid = armAngle(prevS + ds * 0.5f, bs, fl)
-                    px -= sin(mid) * ds
-                    py += cos(mid) * ds
-                    prevS = sj
-                    val ang = armAngle(sj, bs, fl)
-                    nxv = cos(ang); nyv = sin(ang)
-                    if (j == 42) { hx = px; hy = py; hAng = ang }
-                }
-                for (i in 0..MESH_W) {
-                    val off = i * Spec.FW / MESH_W - Spec.AXIS
-                    val k2 = (j * (MESH_W + 1) + i) * 2
-                    meshV[k2] = px + off * nxv
-                    meshV[k2 + 1] = py + off * nyv
-                }
-            }
-            c.drawBitmapMesh(arm, MESH_W, MESH_H, meshV, 0, null, 0, bp)
-        }
-        val banana = bBanana
-        if (banana != null && l === armB && bananaAmt > 0.02f) {          // a banana in his hand
-            c.save()
-            c.translate(hx, hy)
-            c.rotate(Math.toDegrees(hAng.toDouble()).toFloat() + 25f)
-            val sc = 0.55f * bananaAmt
-            rf2.set(-60f * sc, -60f * sc - 18f, 60f * sc, 60f * sc - 18f)
-            c.drawBitmap(banana, null, rf2, bp)
-            c.restore()
-        }
+        c.rotate(l.t1, ax, Spec.SHOULDER_Y)
+        c.scale(1f, l.s1, ax, Spec.SHOULDER_Y)
+        pair(c, bArmUp, bArmUpP, 255)
+        c.restore()
+        c.save()                                                 // forearm + glove, hinged at the elbow
+        c.translate(l.ex - ax, l.ey - Spec.ELBOW_Y)
+        c.rotate(l.t2, ax, Spec.ELBOW_Y)
+        c.scale(1f, l.s2, ax, Spec.ELBOW_Y)
+        pair(c, bArmFo, bArmFoP, 255)
         c.restore()
     }
 
-    private fun drawLeg(c: Canvas, l: Limb, sd: Float, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
+    private fun drawLeg(c: Canvas, l: Limb, dx: Float, lift: Float, psi: Float, i0: Int, fr: Float) {
         val sy = 1f - 0.6f * sitAmt
         c.save()
         c.translate(dx, -lift)
         c.scale(1f, sy, 0f, Spec.HIP_Y)
-        c.rotate(l.rot(psi, 0f, sd), Spec.AXIS, Spec.HIP_Y)
-        c.drawBitmap(legBmp, null, full, bp)
-        c.drawBitmap(shoe, null, full, bp)
+        c.rotate(l.fkAngle(psi), Spec.AXIS, Spec.HIP_Y)
+        pair(c, bLeg, bLegP, 255)
+        c.drawBitmap(bShoe[i0], null, full, bp)
+        if (fr > 0.02f) {
+            bp.alpha = (255 * fr).toInt()
+            c.drawBitmap(bShoe[i0 + 1], null, full, bp)
+            bp.alpha = 255
+        }
+        c.restore()
+    }
+
+    /** A chunky couch in his own soft style: he sits on the seat with his legs over the front. */
+    private fun drawCouch(c: Canvas) {
+        val a = couchAmt.coerceIn(0f, 1f)
+        val left = Spec.AXIS - Spec.COUCH_W / 2f
+        val top = Spec.COUCH_SEAT_Y - Spec.COUCH_SEAT_IN
+        val sc = 0.55f + 0.45f * (1f - (1f - a) * (1f - a)) + 0.06f * sin(a * PI_F)
+        c.save()
+        c.scale(sc, sc, Spec.AXIS, top + Spec.COUCH_H)
+        bp.alpha = (255 * min(1f, a * 2f)).toInt()
+        rf.set(left, top, left + Spec.COUCH_W, top + Spec.COUCH_H)
+        c.drawBitmap(bCouch, null, rf, bp)
+        bp.alpha = 255
+        c.restore()
+    }
+
+    /** Wild purple hair grows on top of his head; the goggles are cut out so they stay in front. */
+    private fun drawHair(c: Canvas, i0: Int, fr: Float, psi: Float) {
+        val a = evilVis
+        if (a < 0.02f) return
+        val hcx = lerp(Spec.HOLE_CX[i0], Spec.HOLE_CX[i0 + 1], fr)
+        val hrx = max(1f, lerp(Spec.HOLE_RX[i0], Spec.HOLE_RX[i0 + 1], fr))
+        c.save()
+        clipPath.reset()
+        val rx = hrx * 1.24f + 22f * sin(psi) + 3f
+        clipPath.addOval(hcx - rx, Spec.HY - ER * 1.2f, hcx + rx, Spec.HY + ER * 1.2f, Path.Direction.CW)
+        c.clipOutPath(clipPath)
+        val g = (0.35f + 0.65f * a) * (1f + 0.1f * sin(a * PI_F)) * (1f + 0.02f * sin(t * 9f))
+        c.translate(Spec.AXIS, Spec.HAIR_Y)
+        c.scale(g, g)
+        bp.alpha = (255 * min(1f, a * 1.7f)).toInt()
+        rf.set(-Spec.HAIR_W / 2f, -Spec.HAIR_H / 2f, Spec.HAIR_W / 2f, Spec.HAIR_H / 2f)
+        c.drawBitmap(bHair, null, rf, bp)
+        bp.alpha = 255
         c.restore()
     }
 
     /** The eye sits recessed behind the goggle glass, so it slides sideways as he turns. */
-    private fun drawEye(c: Canvas, fi: Int, turn: Float, ay: Float) {
-        if (Spec.HOLE_RX[fi] < 1f) return                       // turned right round: the goggle is on the far side, no eye to draw
-        val hcx = Spec.HOLE_CX[fi]
-        val hrx = max(1f, Spec.HOLE_RX[fi])
-        val ecx = Spec.EYE_CX[fi]
+    private fun drawEye(c: Canvas, i0: Int, fr: Float, mirror: Boolean, ay: Float) {
+        val hcx = lerp(Spec.HOLE_CX[i0], Spec.HOLE_CX[i0 + 1], fr)
+        val hrx = max(1f, lerp(Spec.HOLE_RX[i0], Spec.HOLE_RX[i0 + 1], fr))
+        val ecx = lerp(Spec.EYE_CX[i0], Spec.EYE_CX[i0 + 1], fr)
         val hy = Spec.HY
         c.save()
         clipPath.reset()
@@ -2409,17 +1386,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.scale(sx, 1f)
         clipPath.reset(); clipPath.addCircle(0f, 0f, ER * 1.02f, Path.Direction.CW)
         c.clipPath(clipPath)
-        drawEyeContent(c, turn, ay)
+        drawEyeContent(c, mirror, ay)
         c.restore()
     }
 
-    private fun drawEyeContent(c: Canvas, turn: Float, ay: Float) {
+    private fun drawEyeContent(c: Canvas, mirror: Boolean, ay: Float) {
         eyeRect.set(-ER * 0.94f + 3f, -ER * 0.94f, ER * 0.94f + 3f, ER * 0.94f)
         c.drawOval(eyeRect, pSclera)
 
         // iris (cut from your picture), kept inside the eyeball; looks ahead while walking
-        var lx = lookX
-        lx += turn * min(1f, ay / 50f) * 0.55f                  // looks where he is turned
+        var lx = if (mirror) -lookX else lookX
+        lx += min(1f, ay / 50f) * 0.55f
         var ox = 0.05f * ER + lx * 0.48f * ER
         var oy = 0.03f * ER + lookY * 0.42f * ER
         val dist = hypot(ox, oy)
@@ -2430,7 +1407,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.translate(ox, oy)
         if (effMood() == Mood.DIZZY) c.rotate(t * 520f)
         rf.set(-half, -half, half, half)
-        bIris?.let { c.drawBitmap(it, null, rf, bp) }
+        c.drawBitmap(bIris, null, rf, bp)
         c.restore()
         c.drawCircle(ox - half * 0.35f, oy - half * 0.4f, half * 0.16f, pGlint)
 
@@ -2457,71 +1434,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.drawCircle(0f, 0f, ER, pVignette)
     }
 
-    /** One smooth parametric mouth: no sprite swapping, so it never pops between expressions. Big enough to read at phone size. */
-    private fun drawMouth(c: Canvas, fi: Int) {
-        val sc = Spec.MOUTH_SC[fi]
+    /** One smooth parametric mouth with proper teeth and tongue. */
+    private fun drawMouth(c: Canvas, i0: Int, fr: Float) {
+        val sc = lerp(Spec.MOUTH_SC[i0], Spec.MOUTH_SC[i0 + 1], fr)
         if (sc < 0.12f) return
-        val mcx = Spec.MOUTH_CX[fi]
-        val w = 88f * mouthW
-        val s = mouthS.coerceIn(-1f, 1f)
-        val o = mouthO.coerceIn(0f, 1f)
-        val yc = -s * 13f                                      // mouth corners rise when smiling
-        val um = 5f * s - o * 4f                               // middle of the upper lip
-        val lm = um + 3f + o * 52f + max(0f, s) * 9f * o       // middle of the lower lip
+        val mcx = lerp(Spec.MOUTH_CX[i0], Spec.MOUTH_CX[i0 + 1], fr)
         c.save()
         c.translate(mcx, Spec.MOUTH_Y)
         c.scale(sc, 1f)
-        mp.reset()
-        mp.moveTo(-w / 2f, yc)
-        mp.quadTo(0f, 2f * um - yc, w / 2f, yc)
-        val cyl = (lm - 0.25f * yc) / 0.75f
-        mp.cubicTo(w * 0.5f, cyl, -w * 0.5f, cyl, -w / 2f, yc)
-        mp.close()
-        c.drawPath(mp, pMouthDark)
-        if (o > 0.1f) {
-            c.save()
-            c.clipPath(mp)
-            val th = min(12f, 3f + o * 16f)                    // teeth along the top lip
-            rf.set(-w * 0.42f, um - 4f, w * 0.42f, um + th)
-            c.drawRoundRect(rf, 4f, 4f, pTeeth)
-            if (o > 0.3f && tongue < 0.3f) {                   // tongue resting inside
-                rf.set(-w * 0.32f, lm - o * 17f, w * 0.32f, lm + 8f)
-                c.drawOval(rf, pTongue)
-            }
-            c.restore()
-        }
-        // lips: a thick line when the mouth is closed, a soft outline when it is open
-        tmp.reset()
-        tmp.moveTo(-w / 2f, yc)
-        tmp.quadTo(0f, 2f * um - yc, w / 2f, yc)
-        pMouthLine.alpha = (255 * (1f - o * 0.8f)).toInt()
-        c.drawPath(tmp, pMouthLine)
-        pMouthLine.alpha = 255
-        c.drawPath(mp, pLip)
-
-        // tongue out: hangs over the lower lip and wiggles (bleh!)
-        if (tongue > 0.03f) {
-            val len = tongue * 44f
-            val wob = sin(t * 15f) * 7f * tongue
-            val tw = w * 0.21f
-            val top = lm - 20f
-            val mid = lm + len * 0.55f
-            val tip = lm + len * 1.05f
-            tmp.reset()
-            tmp.moveTo(-tw, top)
-            tmp.lineTo(-tw * 1.05f + wob * 0.4f, mid)
-            tmp.cubicTo(-tw * 1.05f + wob, tip, tw * 1.05f + wob, tip, tw * 1.05f + wob * 0.4f, mid)
-            tmp.lineTo(tw, top)
-            tmp.close()
-            c.drawPath(tmp, pTongue)
-            c.drawPath(tmp, pTongueEdge)
-            tmp.reset()                                         // the line down the middle
-            tmp.moveTo(wob * 0.1f, lm - 2f)
-            tmp.quadTo(wob * 0.5f, lm + len * 0.4f, wob * 0.8f, lm + len * 0.8f)
-            c.drawPath(tmp, pTongueLine)
-            rf.set(-tw * 0.55f + wob * 0.5f, lm + len * 0.12f, -tw * 0.1f + wob * 0.5f, lm + len * 0.4f)
-            c.drawOval(rf, pTongueShine)
-        }
+        mouthPainter.draw(c, 58f * mouthW, mouthS.coerceIn(-1f, 1f), mouthO.coerceIn(0f, 1f), evilVis, tongueUp)
         c.restore()
     }
 
@@ -2556,7 +1477,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 c.drawCircle(fx + side * ph * 40f * k, fy - 12f * k + ph * 70f * k, (5.5f - 3f * ph) * k, pDrop)
             }
         }
-        if (m == Mood.ANGRY || m == Mood.FURIOUS) {
+        if (m == Mood.ANGRY) {
             toWin(Spec.AXIS + 128f, 14f)
             val s = 12f * k + sin(t * 18f) * 1.5f * k
             c.drawLine(fx - s, fy - s * 0.2f, fx - s * 0.2f, fy - s * 0.2f, pAnger)
@@ -2564,18 +1485,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             c.drawLine(fx - s * 0.2f, fy - s, fx - s * 0.2f, fy - s * 0.2f, pAnger)
             c.drawLine(fx - s * 0.2f, fy + s * 0.2f, fx - s * 0.2f, fy + s, pAnger)
         }
-        if (state == S.DANCE) {                                   // music notes floating up
-            for (i in 0 until 3) {
-                val ph = (beatClock * 0.5f + i / 3f) % 1f
-                val side = if (i % 2 == 0) -1f else 1f
-                toWin(Spec.AXIS + side * 150f, 70f)
-                pText.textSize = 28f * k
-                pText.alpha = (255 * (1f - ph)).toInt()
-                c.drawText(if (i == 1) "\u266B" else "\u266A", fx + side * ph * 40f * k, fy - ph * 100f * k, pText)
-            }
-            pText.alpha = 255
-        }
-        if (state == S.SLEEP || (state == S.WATCH && watchAct == 6)) {
+        if (state == S.SLEEP) {
             toWin(Spec.AXIS + 100f, 6f)
             for (i in 0 until 3) {
                 val ph = (t * 0.5f + i / 3f) % 1f
@@ -2585,7 +1495,5 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
             pText.alpha = 255
         }
-        drawParts(c)
-        drawBubble(c)
     }
 }
