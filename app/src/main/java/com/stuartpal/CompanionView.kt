@@ -106,17 +106,17 @@ private class Limb(val side: Float) {
     }
 
     /** How far the hand trails the arm (degrees, negative = behind a clockwise swing), limited so it never folds over itself. */
-    fun flop(target: Float): Float = wrapDeg(lag - target).coerceIn(-70f, 70f)
+    fun flop(target: Float): Float = wrapDeg(lag - target).coerceIn(-18f, 18f)
 
     fun kick(v: Float) { lagV += v }
 
     private companion object {
         const val ARM_W2 = 22f * 22f
-        const val ARM_D = 2f * 0.62f * 22f
+        const val ARM_D = 2f * 0.78f * 22f
         const val FORE_W2 = 18f * 18f
-        const val FORE_D = 2f * 0.42f * 18f
-        const val LAG_W2 = 15f * 15f
-        const val LAG_D = 2f * 0.36f * 15f
+        const val FORE_D = 2f * 0.75f * 18f
+        const val LAG_W2 = 22f * 22f
+        const val LAG_D = 2f * 0.75f * 22f
     }
     /** [sd] is the side of the picture this limb is drawn on (it swaps when he faces left); [psi] is signed: negative = turned to his left. */
     fun rot(psi: Float, extra: Float = 0f, sd: Float = side): Float {
@@ -1580,8 +1580,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val psiArm = rad(if (yaw < 0f) -aay else aay)
         val rA = armA.rot(psiArm, 0f, -1f)
         val rB = armB.rot(psiArm, 0f, 1f)
-        armA.stepLag(rA, dt, acc * 3f * cos(rad(rA)))
-        armB.stepLag(rB, dt, acc * 3f * cos(rad(rB)))
+        armA.stepLag(rA, dt, acc * 1.5f * cos(rad(rA)))
+        armB.stepLag(rB, dt, acc * 1.5f * cos(rad(rB)))
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
         shift = lerp(shift, tShift, dt * 10f)
         couchAmt = if (state == S.WATCH) min(1f, couchAmt + dt * 1.6f) else max(0f, couchAmt - dt * 2.5f)
@@ -2335,12 +2335,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** Bend of the arm [s] pixels down from the shoulder: the elbow turn [bs] around the elbow, the trailing hand [fl] towards the tip. */
     private fun armAngle(s: Float, bs: Float, fl: Float): Float =
-        rad(bs * smooth01((s - 44f) / 76f) + fl * smooth01((s - 14f) / 160f))
+        rad(bs * smooth01((s - 52f) / 64f) + fl * smooth01((s - 14f) / 160f))
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
         val ru = l.rot(psi, 0f, sd)
-        val bs = l.bendScreen(psi, sd)
-        val fl = l.flop(ru)
+        val bs = l.bendScreen(psi, sd).coerceIn(-80f, 80f)
+        // no trailing while touching his face; less trailing the more the elbow is bent
+        val fl = if (armsOver) 0f else l.flop(ru) * (1f - abs(bs) / 60f).coerceIn(0f, 1f)
         var hx = Spec.AXIS                                              // where the glove ends up, in the arm's own frame (for holding a banana)
         var hy = 424f
         var hAng = 0f
