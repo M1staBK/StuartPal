@@ -1293,17 +1293,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pose(armA, 120f, 1f, 0.3f, dt); pose(armB, 120f, 1f, 0.3f, dt)
                 pose(legA, 18f, 1f, 0.2f, dt); pose(legB, 18f, 1f, 0.2f, dt)
             }
-            state == S.CRY -> {                             // sobbing: rubbing his eye with a fist, now and then wailing with his arms down
-                armsOver = true
-                val w = sin(t * 11f)
-                val wail = sin(t * 1.3f) > 0.6f
+            state == S.CRY -> {                             // sobbing like a baby: both fists rubbing his eye
+                armsOver = true                              // stays true through the wail, so the arms never jump behind him
+                val w = sin(t * 9f)
+                val wail = sin(t * 1.3f) > 0.85f
                 if (wail) {
-                    armsOver = false
-                    pose(armA, 10f, 1f, 0f, dt); pose(armB, 10f, 1f, 0f, dt)
+                    pose(armA, 20f, 1f, 0f, dt); pose(armB, 20f, 1f, 0f, dt)
                 } else {
-                    // Keep the elbows opening away from the torso; mirrored bend avoids the inward-folding cry pose.
-                    pose(armA, 108f + w * 4f, 0.35f, 0.12f, dt, -34f)
-                    pose(armB, 112f - w * 4f, 0.35f, 0.12f, dt, 34f)
+                    // Same numbers for both arms give a mirrored pose: elbows out, fists on the lower edge of the eye.
+                    pose(armA, 194f + w * 4f, 1f, 0f, dt, 48f - w * 6f)
+                    pose(armB, 194f - w * 4f, 1f, 0f, dt, 48f + w * 6f)
                 }
                 pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
                 tBob = abs(sin(t * 14f)) * 2.5f
