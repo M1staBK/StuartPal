@@ -188,8 +188,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     fun rebuild() { removeOverlay(); if (prefs.getBoolean("active", true)) createOverlay() }
     fun dropIn() { view?.dropIn() }
     fun testTaunt() { view?.taunt() }
-    fun testDance() { forceDanceUntil = SystemClock.uptimeMillis() + 15_000L }
-    fun testAction(name: String) { view?.perform(name) }
+    fun testDance(style: Int = -1) { view?.testStyle = style; forceDanceUntil = SystemClock.uptimeMillis() + 15_000L }
+    fun testAction(name: String) { if (view?.perform(name) == true) watchTogether(true) }
     fun watchTogether(on: Boolean) {
         watchManual = on
         watchSnoozeUntil = if (on) 0L else SystemClock.uptimeMillis() + 90_000L

@@ -1021,6 +1021,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun setState(s: S) {
         val prev = state
         state = s; stateT = 0f; brainT = 0.4f
+        if (prev == S.DANCE && s != S.DANCE) testStyle = -1      // a forced test move ends with its dance
         if (s != S.FOLLOW) followVx = 0f
         if (s == S.PERCH) brainT = rnd(3f, 6f)
         mood = when (s) {
@@ -1237,7 +1238,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val alt = sin(beatClock * PI_F)                  // swings left / right every beat
         // a new move every 8 beats; the pool of moves depends on how fast the music is
         val pool = if (bpm < 100f) poolSlow else if (bpm < 130f) poolMid else poolFast
-        val style = pool[floor(beatClock / 8f).toInt() % pool.size]
+        val style = if (testStyle >= 0) testStyle else pool[floor(beatClock / 8f).toInt() % pool.size]
         val ty = when {
             state == S.CLIMB -> climbDir * 76f                 // side-on to the wall, facing it
             state == S.WATCH -> if (watchAct == 4 && watchActT < 2.6f) 28f else 162f      // back to you, watching the screen
@@ -1986,12 +1987,41 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun canAct() = state in danceOk || state == S.FOLLOW || state == S.GETUP
 
     /** Called from the settings screen / the service. */
-    fun perform(action: String) {
-        when (action) {
+    var testStyle = -1                          // forced dance move, -1 = let the music choose
+    private var testWatch = -1                  // forced couch action, -1 = random
+
+    /** Used by the test buttons. Returns true when the couch has to be started first. */
+    fun perform(action: String): Boolean {
+        val name = action.substringBefore(':')
+        val n = action.substringAfter(':', "0").toInt()
+        if (name == "watch") {
+            testWatch = n
+            if (state == S.WATCH) { watchNext = 0f; return false }
+            return true
+        }
+        if (state == S.CRY || state == S.TANTRUM || state == S.BIT || state == S.TAUNT) endAct()
+        when (name) {
             "cry" -> startCry()
             "tantrum" -> startTantrum()
             "silly" -> startBit(null)
+            "purple" -> startBit(null, purple = true)
+            "bit" -> startBit(Bit.values()[n], purple = false)
+            "bonk" -> knock()
+            else -> if (canAct()) when (name) {
+                "walk", "run" -> {
+                    facing = if (Random.nextBoolean()) 1 else -1
+                    setState(if (name == "run") S.RUN else S.WALK); brainT = 3f
+                }
+                "hop" -> hop()
+                "visit" -> if (!startGoal()) say("Nowhere to go", 1.5f, true)
+                "wave" -> { setState(S.WAVE); actionDur = 1.6f; brainT = 1.6f }
+                "look" -> { setState(S.LOOK); actionDur = 2.5f; brainT = 2.5f }
+                "sit" -> { setState(S.SIT); sitDur = 6f }
+                "yawn" -> setState(S.WAKE)
+                "fall" -> fall(true)
+            }
         }
+        return false
     }
 
     fun setPersonality(moodyOn: Boolean, speechOn: Boolean) {
@@ -2020,10 +2050,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         say(rants.random(), 1.4f, true)
     }
 
-    private fun startBit(b: Bit?) {
+    private fun startBit(b: Bit?, purple: Boolean = b == null && Random.nextFloat() < 0.05f) {
         if (!canAct()) return
-        // A purple variant appears on fewer than 5% of naturally-triggered antics.
-        purpleAntic = b == null && Random.nextFloat() < 0.04f
+        purpleAntic = purple                       // 5% of random antics, or forced by a test button
         bit = b ?: Bit.values().random()
         bitFlag = 0; goal = null; danceHold = 2f
         actionDur = when (bit) {
@@ -2148,7 +2177,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun startWatch() {
         if (!(canAct() || state == S.CRY || state == S.TANTRUM || state == S.BIT || state == S.TAUNT)) return
         goal = null
-        watchAct = 0; watchActT = 0f; watchNext = rnd(3f, 5f); chewT = 0f; prevCyc = 0f
+        watchAct = 0; watchActT = 0f; watchNext = if (testWatch >= 0) 1.5f else rnd(3f, 5f); chewT = 0f; prevCyc = 0f
         val half = bodyH * 0.62f
         watchCx = cx.coerceIn(half, max(half, screenW - half))        // keep the whole couch on screen
         setState(S.WATCH)
@@ -2183,7 +2212,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private fun pickWatchAct() {
         val r = Random.nextFloat()
-        watchAct = when {
+        watchAct = if (testWatch >= 0) testWatch else when {
             r < 0.34f -> 0       // eat popcorn
             r < 0.46f -> 1       // laugh
             r < 0.56f -> 2       // gasp
@@ -2192,6 +2221,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             r < 0.88f -> 5       // throw popcorn
             else -> 6            // doze off
         }
+        testWatch = -1
         watchActT = 0f
         prevCyc = 0f
         watchNext = when (watchAct) {

@@ -74,6 +74,34 @@ class MainActivity : Activity() {
         root.addView(button("Test: make him cry") { CompanionService.instance?.testAction("cry") })
         root.addView(button("Test: make him throw a tantrum") { CompanionService.instance?.testAction("tantrum") })
         root.addView(button("Test: silly antics (banana, peekaboo, bum wiggle, sneeze...)") { CompanionService.instance?.testAction("silly") })
+        for ((title, action) in listOf(
+            "Walk" to "walk",
+            "Run" to "run",
+            "Hop" to "hop",
+            "Visit an icon or widget" to "visit",
+            "Wave" to "wave",
+            "Look around" to "look",
+            "Sit down" to "sit",
+            "Stretch and yawn" to "yawn",
+            "Bonk him" to "bonk",
+            "Big fall (dizzy)" to "fall",
+            "Purple transformation" to "purple",
+            "Banana" to "bit:0",
+            "Peekaboo" to "bit:1",
+            "Bum wiggle" to "bit:2",
+            "Tap the glass" to "bit:3",
+            "Sneeze" to "bit:4",
+            "Hiccups" to "bit:5",
+            "Couch: popcorn" to "watch:0",
+            "Couch: laugh" to "watch:1",
+            "Couch: gasp" to "watch:2",
+            "Couch: cheer" to "watch:3",
+            "Couch: look back" to "watch:4",
+            "Couch: throw popcorn" to "watch:5",
+            "Couch: doze off" to "watch:6",
+        )) root.addView(button("Test: $title") { CompanionService.instance?.testAction(action) })
+        listOf("pump", "disco point", "twist", "hands-up jump", "sway", "cha-cha", "Y.M.C.A.", "chicken dance", "robot", "booty shake", "rock out", "noodle flail")
+            .forEachIndexed { i, move -> root.addView(button("Test dance: $move") { CompanionService.instance?.testDance(i) }) }
         root.addView(button("Watch the screen together (couch + popcorn)") { CompanionService.instance?.watchTogether(true) })
         root.addView(button("Stop watching") { CompanionService.instance?.watchTogether(false) })
         root.addView(sw("Watch videos with me automatically (he sits on a couch with popcorn while a video plays)", "watchAuto", false))
