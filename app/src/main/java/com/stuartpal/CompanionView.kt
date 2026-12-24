@@ -424,7 +424,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 try {                       // props are optional: if one is missing he just doesn't have it
                     bCouch = prop("couch_back.png", COUCH_W)
                     bBucket = prop("bucket.png", 96f)
-                    bBanana = prop("banana.png", 88f)
+                    bBanana = prop("banana.png", 130f)
                     bPeel = prop("peel.png", 120f)
                     bKernel = prop("kernel.png", 28f)
                 } catch (_: Throwable) {
@@ -1221,12 +1221,69 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     // ---- animation ---------------------------------------------------------------------------------------------------------------------------------
+    // ---- hand placement: work out the arm pose that really puts the glove on a chosen spot ---------------------------------------
+    private var hasBanana = false           // once he has found it, he keeps it
+
+    private fun currentFrame(): Int {
+        val ay = abs(yaw).coerceIn(0f, 180f)
+        return frameFor(if (yaw < 0f) -min(ay, 90f) * LEFT_K else ay)
+    }
+
+    // ---- bending arms: any time a hand has to visit a spot, the elbow folds as much as needed to get it there ------------------
+    private class Reach(val sd: Float) {                 // sd -1 = left arm, 1 = right arm
+        var on = false                                  // a move wants this hand somewhere right now
+        var tx = 0f; var ty = 0f                        // where
+        var wantUpper = 79f; var wantLift = 0f; var wantBend = 1f
+        var wantInset = 0f; var inset = 0f              // shoulder pulled in towards the middle
+        var wantPalm = 0f; var palm = 0f                // 0..1 hand opened flat (to hide behind)
+        var amt = 0f                                    // 0 = normal arm, 1 = fully on the spot
+        var ang = 0f; var dist = 158f; var upper = 79f; var lift = 0f; var bend = 1f
+    }
+    private val reachL = Reach(-1f)
+    private val reachR = Reach(1f)
+
+    /** Ask a hand to go to (x, y). [upper] = shoulder to elbow, [lift] = shoulder shrug, [bend] = which way the elbow folds. */
+    private fun sendHand(r: Reach, x: Float, y: Float, upper: Float = 79f, lift: Float = 0f, bend: Float = 1f,
+                         inset: Float = 0f, palm: Float = 0f) {
+        r.wantInset = inset; r.wantPalm = palm
+        r.on = true; r.tx = x; r.ty = y; r.wantUpper = upper; r.wantLift = lift; r.wantBend = bend
+    }
+
+    private fun wrapRad(a: Float): Float = rad(wrapDeg(a * 180f / PI_F))
+
+    /** Glide each hand towards its spot, so changing from one spot to the next is a smooth movement. */
+    private fun updateReach(r: Reach, dt: Float) {
+        if (r.on) {
+            val dx = r.tx - (Spec.AXIS + r.sd * (Spec.ARM_LAT - r.wantInset))
+            val dy = r.ty - (Spec.SHOULDER_Y - r.wantLift)
+            var goal = atan2(dy, dx)
+            if (r.sd < 0f && goal < 0f) goal += 2f * PI_F           // the left hand swings out round the left side
+            val d = hypot(dx, dy).coerceAtMost(158f)                // the arm never stretches
+            if (r.amt < 0.02f) {
+                r.ang = goal; r.dist = d; r.upper = r.wantUpper; r.lift = r.wantLift; r.bend = r.wantBend
+                r.inset = r.wantInset; r.palm = r.wantPalm
+            } else {
+                val k = min(1f, dt * 9f)
+                r.ang += wrapRad(goal - r.ang) * k
+                r.dist = lerp(r.dist, d, k)
+                r.upper = lerp(r.upper, r.wantUpper, k)
+                r.lift = lerp(r.lift, r.wantLift, k)
+                r.bend = lerp(r.bend, r.wantBend, k)
+                r.inset = lerp(r.inset, r.wantInset, k)
+                r.palm = lerp(r.palm, r.wantPalm, k)
+            }
+        }
+        r.amt = lerp(r.amt, if (r.on) 1f else 0f, min(1f, dt * 8f))
+        if (r.amt > 0.1f) armsOver = true
+    }
+
     private fun pose(l: Limb, e: Float, cl: Float, cf: Float, dt: Float, bend: Float = 0f) {
         if (l === armA || l === armB) l.drive(e, cl, cf, bend, dt) else l.set(e, cl, cf, dt * 14f, bend)
     }
 
     private fun animate(dt: Float) {
         armsOver = false
+        reachL.on = false; reachR.on = false
         val speed = abs(vx)
         val moving = grounded && speed > 12f * d && physics
         if (moving) phase += dt * (6f + speed / (22f * d))
@@ -1301,9 +1358,14 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 if (wail) {
                     pose(armA, 20f, 1f, 0f, dt); pose(armB, 20f, 1f, 0f, dt)
                 } else {
-                    // Same numbers for both arms give a mirrored pose: elbows out, fists on the lower edge of the eye.
-                    pose(armA, 194f + w * 4f, 1f, 0f, dt, 48f - w * 6f)
-                    pose(armB, 194f - w * 4f, 1f, 0f, dt, 48f + w * 6f)
+                    val fi = currentFrame()
+                    pose(armA, 6f, 1f, 0f, dt); pose(armB, 6f, 1f, 0f, dt)
+                    if (Spec.HOLE_RX[fi] >= 1f) {                   // fists rubbing the lower edge of his eye
+                        val ex = Spec.EYE_CX[fi]
+                        val rx = Spec.HOLE_RX[fi]
+                        sendHand(reachL, ex - rx * 0.8f + w * 3f, Spec.HY + Spec.HRY * 0.75f, upper = 43f, lift = 37f)
+                        sendHand(reachR, ex + rx * 0.95f - w * 3f, Spec.HY + Spec.HRY * 0.65f)
+                    }
                 }
                 pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
                 tBob = abs(sin(t * 14f)) * 2.5f
@@ -1358,23 +1420,27 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val tt = stateT
                 pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
                 when (bit) {
-                    Bit.BANANA -> {                         // out comes a banana: admire it, nibble it, throw the peel
-                        if (tt < 4.7f) {
-                            armsOver = true
-                            val bite = if (tt > 2.0f) max(0f, sin(tt * 5.5f)) else 0f
-                            pose(armA, 6f, 1f, 0f, dt)
-                            if (tt < 2.0f) pose(armB, 95f, -0.3f, 0.3f, dt, 30f)
-                            else pose(armB, 70f + 12f * bite, -0.8f, 0.3f, dt, 60f - 14f * bite)
-                            tBob = bite * 2f
-                        } else {
-                            pose(armA, 150f, 1f, 0.2f, dt, -15f); pose(armB, 150f + sin(t * 9f) * 8f, 1f, 0.2f, dt, 15f)
-                            tBob = abs(sin(t * 8f)) * 4f
+                    Bit.BANANA -> {                         // out comes a banana: admire it, smell it, hug it, keep it
+                        armsOver = true
+                        pose(armA, 6f, 1f, 0f, dt)
+                        val fi = currentFrame()
+                        pose(armB, 6f, 1f, 0f, dt)
+                        when {
+                            tt < 2.0f -> sendHand(reachR, Spec.AXIS + 118f, 135f, bend = -1f)           // held out to admire
+                            tt < 4.7f -> sendHand(reachR, Spec.MOUTH_CX[fi] + 22f, Spec.MOUTH_Y + 6f)   // up close for a sniff
+                            else -> sendHand(reachR, Spec.AXIS, 278f)                                   // hugged to his chest
                         }
+                        tRock = if (tt > 4.7f) sin(t * 4f) * 4f else 0f
                     }
                     Bit.PEEKABOO -> {
                         if (tt < 1.8f) {
                             armsOver = true
-                            pose(armA, 120f, -1f, 0.3f, dt, 50f); pose(armB, 135f, -1f, 0.3f, dt, 0f)
+                            pose(armA, 6f, 1f, 0f, dt); pose(armB, 6f, 1f, 0f, dt)
+                            val fi = currentFrame()
+                            val ex = Spec.EYE_CX[fi]
+                            val rx = Spec.HOLE_RX[fi]                   // one open hand over each half of his eye
+                            sendHand(reachL, ex - rx * 0.5f, Spec.HY + 10f, lift = 37f)
+                            sendHand(reachR, ex + rx * 0.5f, Spec.HY + 10f, lift = 37f, inset = 30f)
                             tRock = sin(tt * 10f) * 3f
                         } else {
                             pose(armA, 95f + sin(t * 10f) * 6f, 1f, 0.2f, dt, 20f); pose(armB, 95f - sin(t * 10f) * 6f, 1f, 0.2f, dt, 20f)
@@ -1396,7 +1462,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         armsOver = true
                         val kn = if (tt > 0.8f && tt < 3.8f) max(0f, sin((tt - 0.8f) * 10.2f)) else 0f
                         pose(armA, 6f, 1f, 0f, dt)
-                        pose(armB, 62f + 10f * kn, -0.5f, 0.3f, dt, 45f - 15f * kn)
+                        pose(armB, 6f, 1f, 0f, dt)
+                        sendHand(reachR, Spec.AXIS + 100f - 14f * kn, 200f - 10f * kn, bend = -1f)   // knocking
                         tBob = kn * 2f
                     }
                     Bit.SNEEZE -> {
@@ -1590,7 +1657,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         shift = lerp(shift, tShift, dt * 10f)
         couchAmt = if (state == S.WATCH) min(1f, couchAmt + dt * 1.6f) else max(0f, couchAmt - dt * 2.5f)
         zoom = lerp(zoom, if (state == S.BIT && bit == Bit.TAPGLASS && stateT > 0.4f && stateT < 4.0f) 1f else 0f, min(1f, dt * 5f))
-        bananaAmt = lerp(bananaAmt, if (state == S.BIT && bit == Bit.BANANA && stateT > 0.5f && stateT < 4.7f) 1f else 0f, min(1f, dt * 10f))
+        bananaAmt = lerp(bananaAmt, if ((state == S.BIT && bit == Bit.BANANA && stateT > 0.5f) ||
+            (hasBanana && (state == S.IDLE || state == S.WALK || state == S.LOOK || state == S.SIT))) 1f else 0f, min(1f, dt * 10f))
+        updateReach(reachL, dt); updateReach(reachR, dt)
         flush = lerp(flush, if (state == S.TANTRUM) 1f else 0f, min(1f, dt * 3f))
         pulse = max(0f, pulse - dt * 4.5f)
         if (state == S.TANTRUM) { shakeX = rnd(-1f, 1f) * 2.2f * d; shakeY = rnd(-1f, 1f) * 1.5f * d } else { shakeX *= 0.5f; shakeY *= 0.5f }
@@ -1657,7 +1726,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (state == S.BIT) {
             val tt = stateT
             when (bit) {
-                Bit.BANANA -> if (tt > 2.0f && tt < 4.6f) { gO = 0.12f + 0.55f * max(0f, sin(tt * 5.5f)); gS = 0.7f; gW = 0.95f }
+                Bit.BANANA -> if (tt > 2.0f && tt < 4.7f) { gTop = 0.45f; gBot = 0.25f; gO = 0f; gS = 1f; gW = 0.85f }   // eyes half shut, sniffing
                 Bit.PEEKABOO -> if (tt >= 1.8f) { gTop = 0f; gBot = 0f; gIris = 1.2f; gS = 1f; gO = 0.75f; gW = 1.2f }
                 Bit.TAPGLASS -> { gTop = 0.05f; gBot = 0.05f; gIris = 1.2f; gS = 0.1f; gO = 0.25f; gW = 0.6f }
                 Bit.SNEEZE -> {
@@ -2126,12 +2195,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         when (bit) {
             Bit.BANANA -> {
                 if (tt > 0.5f && once(1)) say("Banana!", 1.6f, true)
-                if (tt > 4.7f && once(2)) {                                   // eaten: the peel goes flying
-                    toWin(Spec.AXIS + 30f, 230f)
-                    spawn(P_PEEL, fx, fy, rnd(60f, 140f) * d, -rnd(300f, 420f) * d, 1.2f, 1f)
-                    say("Mmmm!", 1.3f, true)
-                }
-                if (tt > 5.6f && once(4)) say("Ba-na-na!", 1.6f, true)
+                hasBanana = true
+                if (tt > 2.4f && once(2)) say("*sniff sniff*", 1.6f, true)
+                if (tt > 5.0f && once(4)) say("Ba-na-na!", 1.6f, true)
             }
             Bit.PEEKABOO -> if (tt > 1.8f && once(1)) {
                 say("Bello!", 1.6f, true)
@@ -2390,7 +2456,80 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun armAngle(s: Float, bs: Float, fl: Float): Float =
         rad(bs * smooth01((s - 52f) / 64f) + fl * smooth01((s - 14f) / 160f))
 
+    /** An arm whose hand has been sent somewhere: the elbow sits where the shoulder and hand circles cross, so nothing stretches. */
+    private fun drawBentArm(c: Canvas, arm: Bitmap, r: Reach) {
+        val a = smooth01(r.amt)
+        val total = 158f                                                // real length, shoulder to glove
+        val upper = lerp(total / 2f, r.upper, a)
+        val fore = total - upper
+        val sx = Spec.AXIS + r.sd * (Spec.ARM_LAT - r.inset * a)
+        val sy = Spec.SHOULDER_Y - r.lift * a
+        val ang = lerp(PI_F / 2f, r.ang, a)                             // from hanging straight down
+        val d = lerp(total, r.dist, a).coerceIn(max(1f, abs(fore - upper)), total)
+        val ux = cos(ang)
+        val uy = sin(ang)
+        val along0 = (upper * upper - fore * fore + d * d) / (2f * d)
+        val out = sqrt(max(0f, upper * upper - along0 * along0)) * r.bend
+        val ex = sx + ux * along0 + uy * out
+        val ey = sy + uy * along0 - ux * out
+        val hx = sx + ux * d
+        val hy = sy + uy * d
+        // shoulder -> elbow -> hand, with a small rounded corner at the elbow
+        val round = 8f
+        val ax = ex + (sx - ex) * round / upper
+        val ay = ey + (sy - ey) * round / upper
+        val bx = ex + (hx - ex) * round / fore
+        val by = ey + (hy - ey) * round / fore
+        val n = 48
+        val xs = FloatArray(n + 1)
+        val ys = FloatArray(n + 1)
+        val ls = FloatArray(n + 1)
+        for (i in 0..n) {
+            when {
+                i <= 12 -> { val u = i / 12f; xs[i] = lerp(sx, ax, u); ys[i] = lerp(sy, ay, u) }
+                i <= 24 -> {
+                    val u = (i - 12) / 12f
+                    val v = 1f - u
+                    xs[i] = v * v * ax + 2f * v * u * ex + u * u * bx
+                    ys[i] = v * v * ay + 2f * v * u * ey + u * u * by
+                }
+                else -> { val u = (i - 24) / 24f; xs[i] = lerp(bx, hx, u); ys[i] = lerp(by, hy, u) }
+            }
+            if (i > 0) ls[i] = ls[i - 1] + hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        }
+        val strip = stripOf(arm)
+        val k = arm.width / Spec.FW
+        val left = stripX / k
+        val width = strip.width / k
+        val top = stripY / k
+        val rowH = strip.height / k / MESH_H
+        for (j in 0..MESH_H) {
+            val sj = top + j * rowH - sy                                // distance down the sprite from the shoulder
+            val along = sj / total * ls[n]
+            var i = 1
+            while (i < n && ls[i] < along) i++
+            val dx = xs[i] - xs[i - 1]
+            val dy = ys[i] - ys[i - 1]
+            val len = max(0.001f, hypot(dx, dy))
+            val tx = dx / len
+            val ty = dy / len
+            val extra = along - ls[i - 1]
+            val px = xs[i - 1] + tx * extra
+            val py = ys[i - 1] + ty * extra
+            for (m in 0..MESH_W) {
+                val off = left + m * width / MESH_W - Spec.AXIS
+                val k2 = (j * (MESH_W + 1) + m) * 2
+                meshV[k2] = px + off * ty
+                meshV[k2 + 1] = py - off * tx
+            }
+        }
+        c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
+        if (r.sd > 0f) drawHeldBanana(c, hx, hy, 0f)
+    }
+
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
+        val r = if (l === armA) reachL else if (l === armB) reachR else null
+        if (r != null && r.amt > 0.02f) { drawBentArm(c, arm, r); return }
         val ru = l.rot(psi, 0f, sd)
         val bs = l.bendScreen(psi, sd).coerceIn(-80f, 80f)
         // no trailing while touching his face; less trailing the more the elbow is bent
@@ -2437,16 +2576,20 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
         }
         c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
-        val banana = bBanana
-        if (banana != null && l === armB && bananaAmt > 0.02f) {          // a banana in his hand
-            c.save()
-            c.translate(hx, hy)
-            c.rotate(Math.toDegrees(hAng.toDouble()).toFloat() + 25f)
-            val sc = 0.43f * bananaAmt
-            rf2.set(-60f * sc, -60f * sc - 18f, 60f * sc, 60f * sc - 18f)
-            c.drawBitmap(banana, null, rf2, bp)
-            c.restore()
-        }
+        if (l === armB) drawHeldBanana(c, hx, hy, ru)
+        c.restore()
+    }
+
+    /** The banana in his right hand, kept upright whatever the arm does. */
+    private fun drawHeldBanana(c: Canvas, hx: Float, hy: Float, armTurn: Float) {
+        val banana = bBanana ?: return
+        if (bananaAmt <= 0.02f) return
+        c.save()
+        c.translate(hx, hy)
+        c.rotate(25f - armTurn)
+        val sc = bananaAmt
+        rf2.set(-60f * sc, -60f * sc - 14f, 60f * sc, 60f * sc - 14f)
+        c.drawBitmap(banana, null, rf2, bp)
         c.restore()
     }
 
@@ -2536,23 +2679,58 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             0f, 0f, 0f, 1f, 0f)))
     }
 
-    /** Curly red clown wig. Fully opaque so the head never shows through; it pops in by growing. */
+    /** The furry wig is drawn once into this bitmap, then reused every frame. */
+    private val wigBmp: Bitmap by lazy { makeFurWig() }
+
+    private fun makeFurWig(): Bitmap {
+        // covers frame coordinates x -16..340, y -56..160 at twice the resolution
+        val bmp = Bitmap.createBitmap(712, 432, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.scale(2f, 2f)
+        c.translate(16f, 56f)
+        // x, y, radius of each tuft
+        val tufts = arrayOf(
+            floatArrayOf(72f, 108f, 24f), floatArrayOf(252f, 108f, 24f),
+            floatArrayOf(72f, 72f, 30f), floatArrayOf(252f, 72f, 30f),
+            floatArrayOf(96f, 40f, 32f), floatArrayOf(228f, 40f, 32f),
+            floatArrayOf(132f, 18f, 34f), floatArrayOf(192f, 18f, 34f),
+            floatArrayOf(162f, 8f, 34f), floatArrayOf(130f, 34f, 24f),
+            floatArrayOf(162f, 30f, 25f), floatArrayOf(194f, 34f, 24f))
+        val base = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8F0D0D.toInt() }
+        for (t in tufts) c.drawCircle(t[0], t[1], t[2], base)
+        val fur = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        val rnd = Random(7)
+        val colours = intArrayOf(0xFF9E1111.toInt(), 0xFFC81A1A.toInt(), 0xFFE52B22.toInt(), 0xFFFF6A52.toInt())
+        val counts = intArrayOf(220, 200, 160, 50)
+        val strand = Path()
+        for (layer in colours.indices) {
+            fur.color = colours[layer]
+            for (t in tufts) repeat(counts[layer]) {
+                val a = rnd.nextFloat() * 6.2832f
+                val d = sqrt(rnd.nextFloat()) * t[2]
+                val x = t[0] + cos(a) * d
+                val y = t[1] + sin(a) * d
+                // strands flow outwards from the top of the head, with some frizz
+                val dir = atan2(y - 75f, x - 162f) + (rnd.nextFloat() - 0.5f) * 1.3f
+                val len = 7f + rnd.nextFloat() * 11f
+                val bend = (rnd.nextFloat() - 0.5f) * 8f
+                strand.reset()
+                strand.moveTo(x, y)
+                strand.quadTo(x + cos(dir) * len * 0.5f - sin(dir) * bend, y + sin(dir) * len * 0.5f + cos(dir) * bend,
+                    x + cos(dir) * len, y + sin(dir) * len)
+                fur.strokeWidth = 0.7f + rnd.nextFloat() * 0.9f
+                c.drawPath(strand, fur)
+            }
+        }
+        return bmp
+    }
+
+    /** Furry red clown wig. The base is opaque so the head never shows through; it pops in by growing. */
     private fun drawRedWig(c: Canvas, fi: Int, progress: Float) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0f) return
-        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9E1111.toInt() }
-        val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE02222.toInt() }
-        val light = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF5A4D.toInt() }
-        // x, y, radius of each curl
-        val curls = arrayOf(
-            floatArrayOf(72f, 108f, 26f), floatArrayOf(252f, 108f, 26f),
-            floatArrayOf(72f, 72f, 32f), floatArrayOf(252f, 72f, 32f),
-            floatArrayOf(96f, 40f, 34f), floatArrayOf(228f, 40f, 34f),
-            floatArrayOf(132f, 18f, 36f), floatArrayOf(192f, 18f, 36f),
-            floatArrayOf(162f, 8f, 36f), floatArrayOf(130f, 34f, 24f),
-            floatArrayOf(162f, 30f, 25f), floatArrayOf(194f, 34f, 24f))
         c.save()
-        // keep the goggle clear of the curls while it faces us
+        // keep the goggle clear of the fur while it faces us
         if (Spec.HOLE_RX[fi] >= 1f) {
             val goggle = Path()
             val rx = Spec.HOLE_RX[fi] * 1.25f
@@ -2560,11 +2738,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             c.clipOutPath(goggle)
         }
         c.scale(p, p, Spec.AXIS, 50f)
-        for (q in curls) c.drawCircle(q[0], q[1], q[2] + 4f, dark)
-        for (q in curls) {
-            c.drawCircle(q[0], q[1], q[2], red)
-            c.drawCircle(q[0] - q[2] * 0.3f, q[1] - q[2] * 0.3f, q[2] * 0.28f, light)
-        }
+        rf.set(-16f, -56f, 340f, 160f)
+        c.drawBitmap(wigBmp, null, rf, null)
         c.restore()
     }
 
