@@ -44,10 +44,10 @@ private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t.coerceIn(0f, 1f
 private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 private fun rad(d: Float) = d * PI_F / 180f
 
-private const val COUCH_W = 600f         // logical size of the couch sprite
-private const val COUCH_H = 215f
+private const val COUCH_W = 640f         // logical size of the couch sprite
+private const val COUCH_H = 280f
 private const val COUCH_TOP = 282f          // body-sprite y of the top of the couch's backrest
-private const val BUCKET_X = 558f           // popcorn bucket position on the couch sprite
+private const val BUCKET_X = 578f           // popcorn bucket position on the couch sprite
 private const val BUCKET_BOTTOM = 44f
 private const val P_TEAR = 0
 private const val P_KERNEL = 1
