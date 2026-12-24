@@ -2314,7 +2314,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.translate(-Spec.FW / 2f, -Spec.FH)
         c.translate(0f, shift + sitAmt * 52f)
         val purpleMix = if (purpleAntic) (stateT / 0.85f).coerceIn(0f, 1f) else 0f
-        bp.colorFilter = if (purpleAntic) tintF[(purpleMix * 8f).roundToInt().coerceIn(0, 8)] else tintF[tint]                                    // red in the face when furious, the cool flicker of a screen on the couch
+        bp.colorFilter = if (purpleAntic) redF[(purpleMix * 8f).roundToInt().coerceIn(0, 8)] else tintF[tint]                                    // red in the face when furious, the cool flicker of a screen on the couch
 
         // far leg, near leg
         drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
@@ -2340,7 +2340,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         drawEye(c, fi, if (flip) -1f else 1f, ay)
         c.drawBitmap(body, null, full, bp)
         drawMouth(c, fi)
-        if (purpleAntic) drawPurpleHair(c, (stateT / 0.85f).coerceIn(0f, 1f))
+        if (purpleAntic) drawRedWig(c, fi, (stateT / 0.85f).coerceIn(0f, 1f))
         if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         c.restore()
@@ -2526,63 +2526,45 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.drawCircle(0f, 0f, ER, pVignette)
     }
 
-    /** Purple transformation hair. The centre stays clear so the character keeps his original single eye. */
-    private fun drawPurpleHair(c: Canvas, progress: Float) {
+    /** Solid red transformation colour, strength 0..1. */
+    private val redF: Array<ColorMatrixColorFilter> = Array(9) { i ->
+        val f = i / 8f
+        ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+            1f - 0.20f * f, 0f, 0f, 0f, 60f * f,
+            0f, 1f - 0.75f * f, 0f, 0f, 0f,
+            0f, 0f, 1f - 0.75f * f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f)))
+    }
+
+    /** Curly red clown wig. Fully opaque so the head never shows through; it pops in by growing. */
+    private fun drawRedWig(c: Canvas, fi: Int, progress: Float) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0f) return
-        val alpha = (255f * p).toInt()
-        val hair = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(alpha, 126, 43, 190)
-            style = Paint.Style.FILL
-        }
-        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb((alpha * 0.72f).toInt(), 75, 20, 130)
-            style = Paint.Style.FILL
-        }
-        val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb((alpha * 0.55f).toInt(), 190, 112, 245)
-            style = Paint.Style.STROKE
-            strokeWidth = 5f
-            strokeCap = Paint.Cap.ROUND
-        }
+        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9E1111.toInt() }
+        val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE02222.toInt() }
+        val light = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF5A4D.toInt() }
+        // x, y, radius of each curl
+        val curls = arrayOf(
+            floatArrayOf(72f, 108f, 26f), floatArrayOf(252f, 108f, 26f),
+            floatArrayOf(72f, 72f, 32f), floatArrayOf(252f, 72f, 32f),
+            floatArrayOf(96f, 40f, 34f), floatArrayOf(228f, 40f, 34f),
+            floatArrayOf(132f, 18f, 36f), floatArrayOf(192f, 18f, 36f),
+            floatArrayOf(162f, 8f, 36f), floatArrayOf(130f, 34f, 24f),
+            floatArrayOf(162f, 30f, 25f), floatArrayOf(194f, 34f, 24f))
         c.save()
-        // Puffy crown above the one goggle; deliberately no second eye/goggle is drawn.
-        val crown = Path().apply {
-            moveTo(76f, 59f)
-            cubicTo(55f, 37f, 82f, 8f, 111f, 28f)
-            cubicTo(124f, 0f, 164f, 3f, 169f, 23f)
-            cubicTo(195f, 0f, 232f, 12f, 224f, 35f)
-            cubicTo(258f, 25f, 276f, 52f, 250f, 64f)
-            cubicTo(220f, 54f, 195f, 53f, 162f, 53f)
-            cubicTo(128f, 52f, 102f, 66f, 76f, 59f)
-            close()
+        // keep the goggle clear of the curls while it faces us
+        if (Spec.HOLE_RX[fi] >= 1f) {
+            val goggle = Path()
+            val rx = Spec.HOLE_RX[fi] * 1.25f
+            goggle.addOval(Spec.EYE_CX[fi] - rx, Spec.HY - ER * 1.25f, Spec.EYE_CX[fi] + rx, Spec.HY + ER * 1.25f, Path.Direction.CW)
+            c.clipOutPath(goggle)
         }
-        c.drawPath(crown, shadow)
-        c.drawPath(crown, hair)
-        // Long, uneven locks frame the face rather than covering its single eye.
-        val left = Path().apply {
-            moveTo(83f, 65f); cubicTo(48f, 77f, 53f, 112f, 69f, 132f)
-            cubicTo(42f, 157f, 57f, 190f, 86f, 203f)
-            cubicTo(77f, 173f, 99f, 149f, 101f, 118f)
-            close()
+        c.scale(p, p, Spec.AXIS, 50f)
+        for (q in curls) c.drawCircle(q[0], q[1], q[2] + 4f, dark)
+        for (q in curls) {
+            c.drawCircle(q[0], q[1], q[2], red)
+            c.drawCircle(q[0] - q[2] * 0.3f, q[1] - q[2] * 0.3f, q[2] * 0.28f, light)
         }
-        val right = Path().apply {
-            moveTo(239f, 63f); cubicTo(275f, 81f, 272f, 117f, 250f, 139f)
-            cubicTo(274f, 166f, 253f, 196f, 224f, 207f)
-            cubicTo(235f, 174f, 214f, 148f, 216f, 117f)
-            close()
-        }
-        c.drawPath(left, hair); c.drawPath(right, hair)
-        c.drawPath(left, shadow); c.drawPath(right, shadow)
-        // A few curved highlight strands make the hair read as messy curls.
-        val strands = Path().apply {
-            moveTo(92f, 66f); cubicTo(92f, 37f, 118f, 27f, 132f, 43f)
-            moveTo(137f, 45f); cubicTo(153f, 15f, 190f, 21f, 196f, 47f)
-            moveTo(205f, 52f); cubicTo(232f, 38f, 250f, 56f, 244f, 76f)
-            moveTo(78f, 104f); cubicTo(66f, 139f, 75f, 169f, 88f, 181f)
-            moveTo(244f, 105f); cubicTo(258f, 139f, 246f, 170f, 231f, 185f)
-        }
-        c.drawPath(strands, shine)
         c.restore()
     }
 

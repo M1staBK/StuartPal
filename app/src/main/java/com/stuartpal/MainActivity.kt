@@ -85,7 +85,7 @@ class MainActivity : Activity() {
             "Stretch and yawn" to "yawn",
             "Bonk him" to "bonk",
             "Big fall (dizzy)" to "fall",
-            "Purple transformation" to "purple",
+            "Red transformation" to "purple",
             "Banana" to "bit:0",
             "Peekaboo" to "bit:1",
             "Bum wiggle" to "bit:2",
