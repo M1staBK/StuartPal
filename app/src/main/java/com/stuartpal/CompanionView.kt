@@ -63,8 +63,12 @@ private class Part {
     var life = 0f; var max = 1f; var size = 1f; var rot = 0f; var vr = 0f
 }
 
-private const val MESH_W = 1
-private const val MESH_H = 51            // 510 / 51 = a mesh row every 10 sprite pixels
+// The arm is bent on a narrow strip cut around it. A mesh as wide as the whole sprite folds over itself at the elbow.
+private const val MESH_W = 4
+private const val MESH_H = 32
+private const val STRIP_HALF = 32f       // the arm is about 45 wide, plus a clear margin for smooth edges
+private const val STRIP_TOP = 232f
+private const val STRIP_BOTTOM = 456f
 
 private fun wrapDeg(a: Float): Float {
     var x = a
@@ -111,10 +115,10 @@ private class Limb(val side: Float) {
     fun kick(v: Float) { lagV += v }
 
     private companion object {
-        const val ARM_W2 = 22f * 22f
-        const val ARM_D = 2f * 0.78f * 22f
-        const val FORE_W2 = 18f * 18f
-        const val FORE_D = 2f * 0.75f * 18f
+        const val ARM_W2 = 15f * 15f
+        const val ARM_D = 2f * 0.9f * 15f
+        const val FORE_W2 = 14f * 14f
+        const val FORE_D = 2f * 0.9f * 14f
         const val LAG_W2 = 22f * 22f
         const val LAG_D = 2f * 0.75f * 22f
     }
@@ -2331,6 +2335,26 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     // The arm is ONE sprite bent smoothly along a curve (a mesh), so it curves like rubber at the elbow instead of hinging like a pipe.
     private val meshV = FloatArray((MESH_W + 1) * (MESH_H + 1) * 2)
 
+    private var armStrip: Bitmap? = null
+    private var armStripSource: Bitmap? = null
+    private var stripX = 0
+    private var stripY = 0
+
+    /** The part of the arm sprite that holds the arm, cut out once. */
+    private fun stripOf(arm: Bitmap): Bitmap {
+        val old = armStrip
+        if (old != null && armStripSource === arm) return old
+        val k = arm.width / Spec.FW
+        stripX = ((Spec.AXIS - STRIP_HALF) * k).toInt()
+        stripY = (STRIP_TOP * k).toInt()
+        val w = (STRIP_HALF * 2f * k).roundToInt()
+        val h = min(arm.height - stripY, ((STRIP_BOTTOM - STRIP_TOP) * k).roundToInt())
+        val cut = Bitmap.createBitmap(arm, stripX, stripY, w, h)
+        armStrip = cut
+        armStripSource = arm
+        return cut
+    }
+
     private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
     /** Bend of the arm [s] pixels down from the shoulder: the elbow turn [bs] around the elbow, the trailing hand [fl] towards the tip. */
@@ -2348,40 +2372,42 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.save()
         c.translate(dx, 0f)
         c.rotate(ru, Spec.AXIS, Spec.SHOULDER_Y)
-        if (abs(bs) < 1.5f && abs(fl) < 1.5f) {
-            c.drawBitmap(arm, null, full, bp)                           // straight: plain sprite (never flipped: the light is always upper left)
-        } else {
-            // walk the arm's centre line down from the shoulder and hang each row of the sprite on it
-            val rowH = Spec.FH / MESH_H
-            var px = Spec.AXIS
-            var py = Spec.SHOULDER_Y
-            var prevS = 0f
-            for (j in 0..MESH_H) {
-                val y = j * rowH
-                val sj = y - Spec.SHOULDER_Y
-                val nxv: Float
-                val nyv: Float
-                if (sj <= 0f) {
-                    px = Spec.AXIS; py = y; nxv = 1f; nyv = 0f
-                } else {
-                    val ds = sj - prevS
-                    val mid = armAngle(prevS + ds * 0.5f, bs, fl)
-                    px -= sin(mid) * ds
-                    py += cos(mid) * ds
-                    prevS = sj
-                    val ang = armAngle(sj, bs, fl)
-                    nxv = cos(ang); nyv = sin(ang)
-                    if (j == 42) { hx = px; hy = py; hAng = ang }
-                }
-                for (i in 0..MESH_W) {
-                    val off = i * Spec.FW / MESH_W - Spec.AXIS
-                    val k2 = (j * (MESH_W + 1) + i) * 2
-                    meshV[k2] = px + off * nxv
-                    meshV[k2 + 1] = py + off * nyv
-                }
+        // always drawn with the same mesh, straight or bent, so nothing pops when a bend starts
+        val strip = stripOf(arm)
+        val k = arm.width / Spec.FW                                     // bitmap pixels per sprite pixel
+        val left = stripX / k
+        val width = strip.width / k
+        val top = stripY / k
+        val rowH = strip.height / k / MESH_H
+        var px = Spec.AXIS
+        var py = Spec.SHOULDER_Y
+        var prevS = 0f
+        for (j in 0..MESH_H) {
+            val y = top + j * rowH
+            val sj = y - Spec.SHOULDER_Y
+            var nxv = 1f
+            var nyv = 0f
+            var cxr = Spec.AXIS
+            var cyr = y
+            if (sj > 0f) {
+                val ds = sj - prevS
+                val mid = armAngle(prevS + ds * 0.5f, bs, fl)
+                px -= sin(mid) * ds
+                py += cos(mid) * ds
+                prevS = sj
+                val ang = armAngle(sj, bs, fl)
+                nxv = cos(ang); nyv = sin(ang)
+                cxr = px; cyr = py
+                if (y <= 420f) { hx = px; hy = py; hAng = ang }
             }
-            c.drawBitmapMesh(arm, MESH_W, MESH_H, meshV, 0, null, 0, bp)
+            for (i in 0..MESH_W) {
+                val off = left + i * width / MESH_W - Spec.AXIS
+                val k2 = (j * (MESH_W + 1) + i) * 2
+                meshV[k2] = cxr + off * nxv
+                meshV[k2 + 1] = cyr + off * nyv
+            }
         }
+        c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
         val banana = bBanana
         if (banana != null && l === armB && bananaAmt > 0.02f) {          // a banana in his hand
             c.save()
