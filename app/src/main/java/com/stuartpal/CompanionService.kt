@@ -132,6 +132,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         val v = CompanionView(this, prefs.getInt("size", 64).toFloat())
         v.host = this
         v.locked = prefs.getBoolean("locked", false)
+        v.transformed = prefs.getBoolean("transformed", false)
+        v.wear(Cosmetics.worn(prefs.getString("cosmetics", null)))
         lp = WindowManager.LayoutParams(
             200, 200,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -190,14 +192,47 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
             "tongue" -> testTaunt()
             "couch" -> watchTogether(!watchManual)
             "drop" -> dropIn()
+            "red" -> toggleRed()
+            "size" -> showSizePanel()
             "hide" -> setActive(false)
             "banana" -> testAction("bit:0")
             else -> testAction(id)
         }
     }
 
-    private fun removeOverlay() {
+    fun toggleRed() {
+        val on = !prefs.getBoolean("transformed", false)
+        prefs.edit().putBoolean("transformed", on).apply()
+        view?.transformed = on
+    }
+
+    private var sizePanel: SizePanel? = null
+
+    private fun showSizePanel() {
+        closeSizePanel()
+        val panel = SizePanel(this, prefs.getInt("size", 64), { size ->
+            prefs.edit().putInt("size", size).apply()
+            // let the slider finish its touch before he is rebuilt
+            handler.post { rebuild(keepPanel = true) }
+        }, { closeSizePanel() })
+        val plp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        sizePanel = panel
+        wm.addView(panel, plp)
+    }
+
+    private fun closeSizePanel() {
+        sizePanel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        sizePanel = null
+    }
+
+    private fun removeOverlay(keepPanel: Boolean = false) {
         closeWheel()
+        if (!keepPanel) closeSizePanel()
         view?.let {
             it.pause()
             try { wm.removeView(it) } catch (_: Exception) {}
@@ -230,7 +265,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         }
     }
 
-    fun rebuild() { removeOverlay(); if (prefs.getBoolean("active", true)) createOverlay() }
+    fun rebuild(keepPanel: Boolean = false) { removeOverlay(keepPanel); if (prefs.getBoolean("active", true)) createOverlay() }
+    fun dress() { view?.wear(Cosmetics.worn(prefs.getString("cosmetics", null))) }
     fun dropIn() { view?.dropIn() }
     fun testTaunt() { view?.taunt() }
     fun testDance(style: Int = -1) { view?.testStyle = style; forceDanceUntil = SystemClock.uptimeMillis() + 15_000L }

@@ -15,6 +15,9 @@ import android.graphics.Color
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -48,22 +51,8 @@ class MainActivity : Activity() {
             cornerRadius = dp(radius).toFloat()
         }
 
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(40), dp(16), dp(24))
-        }
-        var root = page
-        fun card() {                                            // everything added after this goes into a new card
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(10), dp(16), dp(12))
-                background = rounded(24, cardFill, cardFill).apply { setStroke(dp(1), border) }
-                elevation = dp(3).toFloat()
-                outlineSpotShadowColor = cobalt
-            }
-            page.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-            root = box
-        }
+        fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var root = column()
         fun label(txt: String, size: Float, col: Int) = TextView(this).apply {
             text = txt; textSize = size; setTextColor(col); setPadding(0, pad / 4, 0, pad / 4)
             setLineSpacing(0f, 1.1f)
@@ -100,113 +89,139 @@ class MainActivity : Activity() {
             }
         }
 
-        card()
-        root.addView(label("Stuart Pal", 30f, ink))
-        status = label("", 14f, muted)
-        root.addView(status)
+        fun service() = CompanionService.instance
+        val model = CompanionView(this, 112f).apply { preview = true }
+        this.model = model
 
-        root.addView(button("1. Turn him on in Accessibility settings", primary = true) {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
-        root.addView(label(
-            "Find \"Stuart Pal\" (maybe under Installed apps) and switch it on. If the switch is greyed out: " +
-                "Settings > Apps > Stuart Pal > ⋮ > Allow restricted settings.", 12f, muted))
-
-        card()
-        root.addView(label("How he behaves", 19f, ink))
-
-        root.addView(sw("Home screen: gravity, walking, climbing icons", "homePhysics", true))
-        root.addView(sw("Gravity in every app too (otherwise he stays where you put him)", "roamAll", false))
-        if (prefs.getBoolean("beatSync", true) && !prefs.getBoolean("askedMic", false) &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
-            prefs.edit().putBoolean("askedMic", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
-        }
-        root.addView(sw("Dance when music is playing (he works out what is music: not podcasts, calls or talking videos)", "dance", true))
-        root.addView(sw("Smart dance AI + dance to the beat (needs microphone permission, nothing is recorded)", "beatSync", true).apply {
+        // ---- always on screen: the model, show/hide, tabs ----
+        status = label("", 13f, muted)
+        val shown = sw("Show him on my phone", "active", true).apply {
             setOnCheckedChangeListener { _, on ->
-                prefs.edit().putBoolean("beatSync", on).apply()
-                if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
-                }
+                prefs.edit().putBoolean("active", on).apply(); service()?.setActive(on); refresh()
             }
-        })
-        card()
-        root.addView(label("Quick wheel", 19f, ink))
-        root.addView(label("Double tap him and keep holding to open a wheel around him. Lock is always in it.", 13f, muted))
-        root.addView(sw("Quick wheel", "wheel", false).apply {
+        }
+        val stage = FrameLayout(this).apply {
+            background = rounded(24, Color.WHITE, frost)
+            clipToOutline = true
+            addView(model, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        /** A grid of icon buttons, four across. */
+        fun grid() = GridLayout(this).apply { columnCount = 4 }
+        fun tile(g: GridLayout, icon: String, name: String, onClick: (TextView) -> Unit) = TextView(this).apply {
+            text = name; textSize = 12f; setTextColor(ink); gravity = Gravity.CENTER; maxLines = 2
+            style(this, true, 500)
+            setCompoundDrawablesWithIntrinsicBounds(null, IconDrawable(icon, cobalt, dp(28)), null, null)
+            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#332557EB")),
+                rounded(18, Color.WHITE, frost).apply { setStroke(dp(1), border) }, null)
+            setPadding(dp(2), dp(10), dp(2), dp(6))
+            setOnClickListener { onClick(this) }
+            g.addView(this, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                width = 0; height = dp(78); setMargins(dp(3), dp(3), dp(3), dp(3))
+            })
+        }
+
+        // ---- Play ----
+        val play = column()
+        val tests = grid()
+        play.addView(tests)
+        val dances = listOf("Pump", "Disco", "Twist", "Jump", "Sway", "Cha-cha", "YMCA", "Chicken", "Robot", "Booty", "Rock", "Noodle")
+        var dance = 0
+        tile(tests, "dance", "Dance") { b ->
+            val i = dance++ % dances.size
+            b.text = dances[i]
+            model.demo("dance:$i"); service()?.testDance(i)
+        }
+        tile(tests, "tongue", "Tongue") { model.demo("tongue"); service()?.testTaunt() }
+        tile(tests, "red", "Red mode") {
+            service()?.toggleRed() ?: prefs.edit().putBoolean("transformed", !prefs.getBoolean("transformed", false)).apply()
+            model.transformed = prefs.getBoolean("transformed", false)
+        }
+        var antic = 0
+        tile(tests, "banana", "Antics") {
+            val a = "bit:${antic++ % 5}"
+            model.demo(a); service()?.testAction(a)
+        }
+        var couch = 0
+        tile(tests, "couch", "Couch") { b ->
+            val i = couch++ % 8                     // seven couch moves, then put it away
+            if (i < 7) { b.text = "Couch ${i + 1}/7"; model.demo("watch:$i"); service()?.testAction("watch:$i") }
+            else { b.text = "Couch"; model.demo("stop"); service()?.watchTogether(false) }
+        }
+        for ((id, name, action) in listOf(
+            Triple("wave", "Wave", "wave"), Triple("hop", "Hop", "hop"), Triple("yawn", "Stretch", "yawn"),
+            Triple("sit", "Sit", "sit"), Triple("look", "Look", "look"), Triple("walk", "Walk", "walk"),
+            Triple("run", "Run", "run"), Triple("bonk", "Bonk", "bonk"), Triple("fall", "Fall", "fall"),
+            Triple("cry", "Cry", "cry"), Triple("tantrum", "Tantrum", "tantrum")
+        )) tile(tests, id, name) { model.demo(action); service()?.testAction(action) }
+        tile(tests, "visit", "Visit icon") { service()?.testAction("visit") }
+        tile(tests, "drop", "Drop in") { service()?.dropIn() }
+
+        // ---- Wheel ----
+        val wheel = column()
+        root = wheel
+        root.addView(sw("Quick wheel (double tap him and hold)", "wheel", false).apply {
             setOnCheckedChangeListener { _, on ->
                 prefs.edit().putBoolean("wheel", on).apply()
                 if (!on) {                                  // never leave him locked with no way to unlock
                     prefs.edit().putBoolean("locked", false).apply()
-                    CompanionService.instance?.setLocked(false)
+                    service()?.setLocked(false)
                 }
             }
         })
-        root.addView(label("Your slots (up to ${QuickActions.MAX_SLOTS})", 15f, ink))
+        root.addView(label("Tap to pick up to ${QuickActions.MAX_SLOTS}. Lock is always in it.", 13f, muted))
+        val picks = grid()
+        root.addView(picks)
         val slots = QuickActions.chosen(prefs.getString("wheelSlots", null)).toMutableList()
-        for ((id, name) in QuickActions.ALL) root.addView(sw(name, "slot_$id", false).apply {
-            setOnCheckedChangeListener(null)
-            isChecked = id in slots
-            setCompoundDrawablesRelativeWithIntrinsicBounds(IconDrawable(id, cobalt, dp(22)), null, null, null)
-            compoundDrawablePadding = dp(12)
-            setOnCheckedChangeListener { button, on ->
-                if (!on) slots.remove(id)
-                else if (id !in slots) {
-                    if (slots.size < QuickActions.MAX_SLOTS) slots.add(id) else button.isChecked = false
-                }
-                prefs.edit().putString("wheelSlots", slots.joinToString(",")).apply()
-            }
+        for ((id, name) in QuickActions.ALL) tile(picks, id, name) { b ->
+            if (!slots.remove(id) && slots.size < QuickActions.MAX_SLOTS) slots.add(id)
+            b.alpha = if (id in slots) 1f else 0.35f
+            prefs.edit().putString("wheelSlots", slots.joinToString(",")).apply()
+        }.alpha = if (id in slots) 1f else 0.35f
+
+        // ---- Style: cosmetics ----
+        val style = column()
+        val wardrobe = grid()
+        style.addView(wardrobe)
+        val worn = Cosmetics.worn(prefs.getString("cosmetics", null)).toMutableSet()
+        model.wear(worn)
+        for ((id, name) in Cosmetics.ALL) tile(wardrobe, id, name) { b ->
+            if (!worn.remove(id)) worn.add(id)
+            b.alpha = if (id in worn) 1f else 0.35f
+            prefs.edit().putString("cosmetics", worn.joinToString(",")).apply()
+            model.wear(worn); service()?.dress()
+        }.alpha = if (id in worn) 1f else 0.35f
+
+        // ---- Behaviour ----
+        val behave = column()
+        root = behave
+        root.addView(sw("Gravity and climbing on home screen", "homePhysics", true))
+        root.addView(sw("Gravity in every app", "roamAll", false))
+        root.addView(sw("Dance to music", "dance", true))
+        fun askMic() {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+        }
+        root.addView(sw("Dance to the beat (uses mic, records nothing)", "beatSync", true).apply {
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("beatSync", on).apply(); if (on) askMic() }
         })
+        if (prefs.getBoolean("beatSync", true) && !prefs.getBoolean("askedMic", false)) {
+            prefs.edit().putBoolean("askedMic", true).apply(); askMic()
+        }
+        root.addView(sw("Couch and popcorn during videos", "watchAuto", false))
+        root.addView(sw("Moods and mischief", "moody", true))
+        root.addView(sw("Speech bubbles", "speech", true))
 
-        card()
-        root.addView(label("Try things out", 19f, ink))
-        root.addView(button("Test: make him dance for 15 s") { CompanionService.instance?.testDance() })
-        root.addView(button("Test: make him stick his tongue out") { CompanionService.instance?.testTaunt() })
-        root.addView(button("Test: make him cry") { CompanionService.instance?.testAction("cry") })
-        root.addView(button("Test: make him throw a tantrum") { CompanionService.instance?.testAction("tantrum") })
-        root.addView(button("Test: silly antics (banana, bum wiggle, sneeze...)") { CompanionService.instance?.testAction("silly") })
-        for ((title, action) in listOf(
-            "Walk" to "walk",
-            "Run" to "run",
-            "Hop" to "hop",
-            "Visit an icon or widget" to "visit",
-            "Wave" to "wave",
-            "Look around" to "look",
-            "Sit down" to "sit",
-            "Stretch and yawn" to "yawn",
-            "Bonk him" to "bonk",
-            "Big fall (dizzy)" to "fall",
-            "Red transformation" to "purple",
-            "Banana" to "bit:0",
-            "Bum wiggle" to "bit:1",
-            "Tap the glass" to "bit:2",
-            "Sneeze" to "bit:3",
-            "Hiccups" to "bit:4",
-            "Couch: popcorn" to "watch:0",
-            "Couch: laugh" to "watch:1",
-            "Couch: gasp" to "watch:2",
-            "Couch: cheer" to "watch:3",
-            "Couch: look back" to "watch:4",
-            "Couch: throw popcorn" to "watch:5",
-            "Couch: doze off" to "watch:6",
-        )) root.addView(button("Test: $title") { CompanionService.instance?.testAction(action) })
-        card()
-        root.addView(label("Dance moves", 19f, ink))
-        listOf("pump", "disco point", "twist", "hands-up jump", "sway", "cha-cha", "Y.M.C.A.", "chicken dance", "robot", "booty shake", "rock out", "noodle flail")
-            .forEachIndexed { i, move -> root.addView(button("Test dance: $move") { CompanionService.instance?.testDance(i) }) }
-        card()
-        root.addView(label("Fun and settings", 19f, ink))
-        root.addView(button("Watch the screen together (couch + popcorn)") { CompanionService.instance?.watchTogether(true) })
-        root.addView(button("Stop watching") { CompanionService.instance?.watchTogether(false) })
-        root.addView(sw("Watch videos with me automatically (he sits on a couch with popcorn while a video plays)", "watchAuto", false))
-        root.addView(sw("Mood swings and mischief (cries when lonely, tantrums when bonked too much, silly antics)", "moody", true))
-        root.addView(sw("Minion gibberish speech bubbles (Bello! Banana! Poopaye!)", "speech", true))
-
-        val sizeLabel = label("", 14f, ink)
+        // ---- Setup ----
+        val setup = column()
+        root = setup
+        root.addView(button("Turn him on in Accessibility settings", primary = true) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        root.addView(label("Switch greyed out? Settings > Apps > Stuart Pal > ⋮ > Allow restricted settings.", 12f, muted))
+        root.addView(status)
         val cur = prefs.getInt("size", 64)
-        sizeLabel.text = "Size: $cur dp"
+        val sizeLabel = label("Size: $cur dp", 14f, ink)
         root.addView(sizeLabel)
         root.addView(SeekBar(this).apply {
             max = 80; progress = cur - 40
@@ -217,34 +232,58 @@ class MainActivity : Activity() {
                 override fun onStartTrackingTouch(s: SeekBar) {}
                 override fun onStopTrackingTouch(s: SeekBar) {
                     prefs.edit().putInt("size", s.progress + 40).apply()
-                    CompanionService.instance?.rebuild()
+                    service()?.rebuild()
                 }
             })
         })
-
-        root.addView(sw("Show what he can stand on (red boxes) and the camera (blue) - for testing", "debug", false).apply {
-            setOnCheckedChangeListener { _, on -> CompanionService.instance?.setDebug(on) }
+        fun camName() = "Camera side in landscape: " + prefs.getString("camSide", "auto")
+        root.addView(button(camName()) {}.apply {
+            setOnClickListener {
+                val next = when (prefs.getString("camSide", "auto")) { "auto" -> "left"; "left" -> "right"; else -> "auto" }
+                prefs.edit().putString("camSide", next).apply(); text = camName(); service()?.recalibrate()
+            }
         })
-        val camBtn = button("") {}
-        fun camText() { camBtn.text = "Camera side in landscape: " + (prefs.getString("camSide", "auto") ?: "auto") + "  (tap to change)" }
-        camBtn.setOnClickListener {
-            val next = when (prefs.getString("camSide", "auto")) { "auto" -> "left"; "left" -> "right"; else -> "auto" }
-            prefs.edit().putString("camSide", next).apply(); camText(); CompanionService.instance?.recalibrate()
-        }
-        camText()
-        root.addView(camBtn)
+        root.addView(sw("Show standing boxes (testing)", "debug", false).apply {
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("debug", on).apply(); service()?.setDebug(on) }
+        })
 
-        root.addView(button("Show him", primary = true) { CompanionService.instance?.setActive(true); refresh() })
-        root.addView(button("Hide him") { CompanionService.instance?.setActive(false); refresh() })
-        root.addView(button("Drop him in from the top") { CompanionService.instance?.dropIn() })
+        // ---- tabs ----
+        val pages = listOf(play, style, wheel, behave, setup)
+        val scroll = ScrollView(this)
+        val tabs = LinearLayout(this)
+        val buttons = ArrayList<Button>()
+        fun open(n: Int) {
+            scroll.removeAllViews(); scroll.addView(pages[n]); scroll.scrollTo(0, 0)
+            buttons.forEachIndexed { i, b -> b.alpha = if (i == n) 1f else 0.45f }
+        }
+        listOf("Play", "Style", "Wheel", "Behavior", "Setup").forEachIndexed { i, name ->
+            val b = button(name) { open(i) }.apply { textSize = 12f; setPadding(0, 0, 0, 0) }
+            buttons.add(b)
+            tabs.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) })
+        }
+        val screen = column().apply {
+            background = rounded(0, Color.parseColor("#F4F7FF"), Color.parseColor("#E3EBFC"))
+            setPadding(dp(12), dp(36), dp(12), dp(8))
+            addView(stage, LinearLayout.LayoutParams(-1, dp(230)))
+            addView(shown)
+            addView(tabs)
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.contains("$packageName/") == true
+        open(if (enabled) 0 else 4)
 
         window.statusBarColor = Color.parseColor("#F4F7FF")
         window.navigationBarColor = Color.parseColor("#E3EBFC")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        setContentView(ScrollView(this).apply {
-            background = rounded(0, Color.parseColor("#F4F7FF"), Color.parseColor("#EDF2FE"), Color.parseColor("#E3EBFC"))
-            addView(page)
-        })
+        setContentView(screen)
+    }
+
+    private var model: CompanionView? = null
+
+    override fun onPause() {
+        model?.pause()
+        super.onPause()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -254,6 +293,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        model?.transformed = getSharedPreferences("pal", MODE_PRIVATE).getBoolean("transformed", false)
+        model?.start()
         refresh()
     }
 
@@ -261,10 +302,9 @@ class MainActivity : Activity() {
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?.contains("$packageName/") == true
         val on = if (enabled) "✓ on" else "✗ off"
-        val shown = getSharedPreferences("pal", MODE_PRIVATE).getBoolean("active", true)
         val svc = CompanionService.instance
         val things = if (svc != null) "\nHe can see ${CompanionService.platCount} icons/widgets to stand on (go to the home screen to update)" +
             "\nMusic: ${CompanionService.musicState}" else ""
-        status.text = "Accessibility service: $on     Buddy: " + (if (shown) "visible" else "hidden") + things
+        status.text = "Accessibility service: $on" + things
     }
 }

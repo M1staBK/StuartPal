@@ -1734,6 +1734,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 Bit.BUM -> if (tt >= 3.6f) { gS = 1f; gO = 0.5f; gW = 1.1f }
             }
         }
+        if (state == S.BIT && (bit == Bit.BANANA || bit == Bit.SNEEZE || bit == Bit.TAPGLASS)) gT = 0f    // no tongue for these
         if (dancing) {                                   // grinning and chomping to the beat
             gTop = 0.12f; gBot = 0.3f; gIris = 1.05f; gS = 1f
             gO = 0.35f + 0.6f * beatPulse; gW = 1.15f
@@ -1765,6 +1766,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private val winWatch = (bodyH * 2.0f).toInt()
     private fun desiredWin(): Int = when {
+        zoom > 0.02f -> winWatch                              // room for the lens
         state == S.WATCH || couchAmt > 0.02f -> winWatch
         physics && !onCamera -> winFull
         else -> winSmall
@@ -1786,6 +1788,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     // ---- touch --------------------------------------------------------------------------------------------------------------------------------------------
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (preview) {
+            if (e.actionMasked == MotionEvent.ACTION_UP) demo("bonk")
+            return true
+        }
         val rx = e.rawX
         val ry = e.rawY
         when (e.actionMasked) {
@@ -1886,6 +1892,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val pLip = paint(0x883A160E.toInt(), Paint.Style.STROKE, 1.8f)
     private val pTongue = paint(0xFFD94444.toInt())
     private val tongueMesh = TongueMesh()
+    private var wearing: List<Wearable> = emptyList()
+
+    fun wear(ids: Set<String>) {
+        wearing = ids.mapNotNull { Cosmetics.make(it) }
+        invalidate()
+    }
+
     private val pTeeth = paint(0xFFEDEBE4.toInt())
     private val pStar = paint(0xFFFFF176.toInt())
     private val pDrop = paint(0xCC7EC8FF.toInt())
@@ -2068,6 +2081,29 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** Called from the settings screen / the service. */
     var testStyle = -1                          // forced dance move, -1 = let the music choose
+
+    /** The model inside the app: stays in its box, and a tap bonks him. */
+    var preview = false
+        set(on) { field = on; if (on) { physics = false; moody = false } }
+
+    private val stopDance = Runnable { setMusic(false, false, 118f) }
+
+    /** Plays one thing on the preview, cutting off whatever he was doing. */
+    fun demo(action: String) {
+        handler.removeCallbacks(stopDance)
+        stopDance.run()
+        watchWanted = false
+        danceHold = 0f; idleT = 0f
+        setState(S.PERCH)
+        val n = action.substringAfter(':', "0").toInt()
+        when (action.substringBefore(':')) {
+            "tongue" -> taunt()
+            "dance" -> { setMusic(true, false, 118f); testStyle = n; handler.postDelayed(stopDance, 8000L) }
+            "watch" -> { perform(action); setWatch(true) }
+            "stop" -> {}
+            else -> perform(action)
+        }
+    }
     private var testWatch = -1                  // forced couch action, -1 = random
 
     /** Used by the test buttons. Returns true when the couch has to be started first. */
@@ -2353,6 +2389,19 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         } else {
             sizeSkip = 0
         }
+        // knocking on the glass: seen through a fish-eye lens
+        if (zoom < 0.98f) drawHim(c)
+        if (zoom > 0.02f) {
+            toWin(Spec.AXIS, Spec.HY + 25f)
+            val focusX = fx
+            val focusY = fy
+            lens.draw(c, width / 2f, height / 2f, min(width, height) * 0.48f, zoom, focusX, focusY) { drawHim(it) }
+        }
+    }
+
+    private val lens = FishEye()
+
+    private fun drawHim(c: Canvas) {
         val m = effMood()
         // He turns for real, both ways: there is no mirroring any more, so the light always comes from his upper left
         // and the goggle sweeps smoothly across his face when he turns through the front view.
@@ -2417,6 +2466,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         drawPart(c, body)
         drawMouth(c, fi)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
+        for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
         if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         c.restore()

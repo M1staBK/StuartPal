@@ -24,7 +24,8 @@ object QuickActions {
     val ALL = listOf(
         "dance" to "Dance", "wave" to "Wave", "sit" to "Sit", "walk" to "Walk", "hop" to "Hop",
         "yawn" to "Stretch", "banana" to "Banana", "tongue" to "Tongue", "cry" to "Cry",
-        "tantrum" to "Tantrum", "couch" to "Couch", "drop" to "Drop in", "hide" to "Hide")
+        "tantrum" to "Tantrum", "couch" to "Couch", "drop" to "Drop in", "hide" to "Hide",
+        "red" to "Red mode", "size" to "Size")
 
     fun chosen(saved: String?): List<String> =
         (saved ?: DEFAULT).split(',').filter { id -> ALL.any { it.first == id } }.take(MAX_SLOTS)
@@ -67,6 +68,14 @@ object Icons {
             "tantrum" -> l(13f, 2f, 5f, 14f, 11f, 14f, 10f, 22f, 19f, 10f, 13f, 10f, 13f, 2f)
             "couch" -> { l(5f, 11f, 5f, 6f, 19f, 6f, 19f, 11f); l(2f, 11f, 5f, 11f, 5f, 15f, 19f, 15f, 19f, 11f, 22f, 11f, 22f, 18f, 2f, 18f, 2f, 11f); l(5f, 18f, 5f, 21f); l(19f, 18f, 19f, 21f) }
             "drop" -> { l(12f, 3f, 12f, 15f); l(7f, 10f, 12f, 15f, 17f, 10f); l(5f, 20f, 19f, 20f) }
+            "red" -> { c.drawCircle(12f, 12f, 8f, Paint(fill).apply { this.color = Color.parseColor("#E53935") }); l(12f, 1f, 12f, 3f); l(4f, 4f, 6f, 6f); l(20f, 4f, 18f, 6f) }
+            "size" -> { l(5f, 19f, 19f, 5f); l(11f, 5f, 19f, 5f, 19f, 13f); l(5f, 11f, 5f, 19f, 13f, 19f) }
+            "run" -> { c.drawCircle(15f, 4f, 2f, fill); l(14f, 8f, 11f, 13f, 15f, 16f, 13f, 21f); l(11f, 13f, 7f, 18f, 3f, 18f); l(9f, 9f, 14f, 8f, 17f, 12f, 21f, 11f); l(2f, 8f, 5f, 8f); l(2f, 12f, 6f, 12f) }
+            "visit" -> { l(12f, 22f, 6f, 13f); l(12f, 22f, 18f, 13f); c.drawArc(5f, 3f, 19f, 17f, 140f, 260f, false, line); c.drawCircle(12f, 10f, 2.5f, line) }
+            "look" -> { c.drawCircle(10f, 10f, 7f, line); l(15f, 15f, 21f, 21f) }
+            "bonk" -> l(12f, 2f, 14f, 8f, 20f, 5f, 17f, 11f, 22f, 14f, 16f, 15f, 17f, 21f, 12f, 17f, 7f, 21f, 8f, 15f, 2f, 14f, 7f, 11f, 4f, 5f, 10f, 8f, 12f, 2f)
+            "fall" -> { c.drawCircle(6f, 17f, 2.5f, fill); l(9f, 18f, 15f, 17f, 21f, 20f); l(12f, 17f, 14f, 12f); l(5f, 7f, 8f, 10f); l(11f, 4f, 11f, 8f); l(18f, 6f, 16f, 9f) }
+            "santa" -> { l(4f, 17f, 9f, 7f, 14f, 5f, 19f, 9f); l(14f, 9f, 16f, 17f); c.drawRoundRect(3f, 17f, 18f, 21f, 2f, 2f, line); c.drawCircle(19.5f, 11f, 2.2f, fill) }
             "hide" -> { val p = Path().apply { moveTo(3f, 12f); cubicTo(7f, 5f, 17f, 5f, 21f, 12f); cubicTo(17f, 19f, 7f, 19f, 3f, 12f) }; c.drawPath(p, line); c.drawCircle(12f, 12f, 3f, line); l(4f, 20f, 20f, 4f) }
         }
         c.restore()
