@@ -1457,11 +1457,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     }
                     Bit.TAPGLASS -> {                       // leans in and knocks on the screen from the inside
                         armsOver = true
-                        val kn = if (tt > 0.8f && tt < 3.8f) max(0f, sin((tt - 0.8f) * 10.2f)) else 0f
+                        val kn = if (tt > 2.2f && tt < 4.8f) max(0f, sin((tt - 2.2f) * 10.2f)) else 0f
                         pose(armA, 6f, 1f, 0f, dt)
                         pose(armB, 6f, 1f, 0f, dt)
-                        sendHand(reachR, Spec.AXIS + 100f - 14f * kn, 200f - 10f * kn, bend = -1f)   // knocking
+                        if (tt > 2f && tt < 5.2f) sendHand(reachR, Spec.AXIS + 100f - 14f * kn, 200f - 10f * kn, bend = -1f)   // knocking
                         tBob = kn * 2f
+                        if (tt < 2f || tt > 5.2f) {          // real footsteps there and back
+                            val g = sin(tt * PI_F * 2f)
+                            tLA = max(0f, g) * 16f; tLB = max(0f, -g) * 16f
+                            tBob = abs(g) * 8f; tRock = g * 6f
+                            pose(armA, 16f + 14f * g, 1f, 0.4f, dt); pose(armB, 16f - 14f * g, 1f, 0.4f, dt)
+                        }
                     }
                     Bit.SNEEZE -> {
                         if (tt < 1.4f) {
@@ -1653,7 +1659,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
         shift = lerp(shift, tShift, dt * 10f)
         couchAmt = if (state == S.WATCH) min(1f, couchAmt + dt * 1.6f) else max(0f, couchAmt - dt * 2.5f)
-        zoom = lerp(zoom, if (state == S.BIT && bit == Bit.TAPGLASS && stateT > 0.4f && stateT < 4.0f) 1f else 0f, min(1f, dt * 5f))
+        zoom = lerp(zoom, if (state == S.BIT && bit == Bit.TAPGLASS) approachAt(stateT) else 0f, min(1f, dt * 14f))
         bananaAmt = lerp(bananaAmt, if ((state == S.BIT && bit == Bit.BANANA && stateT > 0.5f) ||
             (hasBanana && (state == S.IDLE || state == S.WALK || state == S.LOOK || state == S.SIT))) 1f else 0f, min(1f, dt * 10f))
         updateReach(reachL, dt); updateReach(reachR, dt)
@@ -1766,7 +1772,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private val winWatch = (bodyH * 2.0f).toInt()
     private fun desiredWin(): Int = when {
-        zoom > 0.02f -> winWatch                              // room for the lens
+        zoom > 0.01f -> (bodyH * 3.2f).toInt()                // room for him up close
         state == S.WATCH || couchAmt > 0.02f -> winWatch
         physics && !onCamera -> winFull
         else -> winSmall
@@ -2174,7 +2180,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         actionDur = when (bit) {
             Bit.BANANA -> 7.4f
             Bit.BUM -> 4.4f
-            Bit.TAPGLASS -> 4.6f
+            Bit.TAPGLASS -> 6.4f
             Bit.SNEEZE -> 3.6f
             Bit.HICCUP -> 4f
         }
@@ -2250,15 +2256,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 if (tt > 3.7f && once(2)) say("Poopaye!", 1.6f, true)
             }
             Bit.TAPGLASS -> {
-                if (tt > 0.9f && once(1)) say("Bello?", 1.6f, true)
-                val kn = ((tt - 0.8f) / 0.62f).toInt()
-                if (tt > 0.8f && kn in 0..4 && kn >= bitFlag / 16) {          // a ripple on the glass for every knock
+                if (tt > 2.3f && once(1)) say("Bello?", 1.6f, true)
+                val kn = ((tt - 2.2f) / 0.62f).toInt()
+                if (tt > 2.2f && kn in 0..3 && kn >= bitFlag / 16) {          // a ripple on the glass for every knock
                     bitFlag = (kn + 1) * 16 or (bitFlag and 15)
                     toWin(Spec.AXIS + 25f, 215f)
                     spawn(P_RING, fx, fy, 0f, 0f, 0.6f, 1f)
                     pulse = 1f
                 }
-                if (tt > 3.9f && once(2)) say("Papoy?", 1.4f, true)
+                if (tt > 4.8f && once(2)) say("Papoy?", 1.4f, true)
             }
             Bit.SNEEZE -> {
                 if (tt > 0.3f && once(1)) say("Ah...", 1.2f, true)
@@ -2389,17 +2395,26 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         } else {
             sizeSkip = 0
         }
-        // knocking on the glass: seen through a fish-eye lens
-        if (zoom < 0.98f) drawHim(c)
-        if (zoom > 0.02f) {
-            toWin(Spec.AXIS, Spec.HY + 25f)
-            val focusX = fx
-            val focusY = fy
-            lens.draw(c, width / 2f, height / 2f, min(width, height) * 0.48f, zoom, focusX, focusY) { drawHim(it) }
-        }
+        // walking up to knock: perspective view of him coming closer
+        if (zoom > 0.01f) {
+            val faceX = width / 2f + subX
+            val faceY = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k
+            walkUp.draw(c, faceX, faceY, bodyH, zoom) { drawHim(it) }
+        } else drawHim(c)
     }
 
-    private val lens = FishEye()
+    private val walkUp = WalkUp()
+
+    /** How close he is during the knock: four footsteps in, a pause at the screen, then back. */
+    private fun approachAt(tt: Float): Float = when {
+        tt < 2f -> {
+            val q = tt * 2f
+            val f = q - floor(q)
+            (floor(q) + f * f * (3f - 2f * f)) / 4f
+        }
+        tt < 5.2f -> 1f
+        else -> max(0f, 1f - (tt - 5.2f) / 1.2f)
+    }
 
     private fun drawHim(c: Canvas) {
         val m = effMood()
@@ -2426,7 +2441,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.save()
         c.translate(width / 2f + subX + shakeX, height / 2f + subY + shakeY)
         c.rotate(Math.toDegrees(angle.toDouble()).toFloat())
-        val kk = k * (1f + 0.12f * zoom)                                // leaning in to the glass
+        val kk = k
         c.scale(kk, kk)
         c.translate(-Spec.FW / 2f, -Spec.FH / 2f)
         // squash & stretch around his feet

@@ -97,7 +97,7 @@ internal class SantaHat : Wearable {
         var left = dt
         while (left > 0f) {
             val h = min(left, 1f / 120f)
-            swingV += ((target - swing) * 90f - swingV * 5f) * h
+            swingV += ((target - swing) * 55f - swingV * 3f) * h
             swing = (swing + swingV * h).coerceIn(-1.1f, 1.1f)
             left -= h
         }
@@ -110,15 +110,17 @@ internal class SantaHat : Wearable {
         // spine of the cone: straight up out of the brim, then flopping over to one side
         var x = cx
         var y = 46f
+        c.save()
+        c.rotate(side * 7f, cx, 46f)                 // worn at a cheeky angle
         for (i in 0..30) {
             val s = i / 30f
-            val a = side * 2.35f * s * s + swing * s + 0.09f * s * sin(clock * 5f - s * 4f)
-            if (i > 0) { x += sin(a) * 4.6f; y -= cos(a) * 4.6f }
+            val a = side * 2.9f * s * s + swing * s + 0.2f * s * sin(clock * 4.5f - s * 4f)
+            if (i > 0) { x += sin(a) * 7.4f; y -= cos(a) * 7.4f }
             spineX[i] = x; spineY[i] = y; spineA[i] = a
         }
         cone.draw(c, { s, u, p ->
             val i = (s * 30f).roundToInt()
-            val half = 80f * (1f - s).pow(1.25f) + 9f
+            val half = 98f * (1f - s).pow(1.4f) + 11f
             p[0] = spineX[i] + cos(spineA[i]) * u * half
             p[1] = spineY[i] + sin(spineA[i]) * u * half
         }, { s, u ->
@@ -131,24 +133,25 @@ internal class SantaHat : Wearable {
             val curve = sqrt(max(0f, 1f - u * u * 0.8f))
             val end = sqrt(max(0f, 1f - u * u * u * u * u * u * u * u))
             val bump = sin(u * 47f) * 1.6f + sin(u * 23f + 1f) * 1.3f
-            p[0] = cx + u * 94f
-            p[1] = 34f + 14f * curve + (s - 0.5f) * (27f * (0.45f + 0.55f * end)) + bump * (s * 2f - 1f)
+            p[0] = cx + u * 114f
+            p[1] = 34f + 14f * curve + (s - 0.5f) * (40f * (0.45f + 0.55f * end)) + bump * (s * 2f - 1f)
         }, { s, u ->
             val tube = 0.8f + 0.22f * sin(PI.toFloat() * (s * 0.8f + 0.05f))
             lit(246, 244, 240, tube * (0.82f + 0.18f * round(u)) + 0.1f * fuzz(s, u))
         })
 
         // pompom: a fan of triangles from the middle to a shaggy edge
-        val px = spineX[30] + sin(spineA[30]) * 10f
-        val py = spineY[30] - cos(spineA[30]) * 10f
+        val px = spineX[30] + sin(spineA[30]) * 18f
+        val py = spineY[30] - cos(spineA[30]) * 18f
         pom.draw(c, { s, u, p ->
             val a = u * PI.toFloat()
-            val r = s * (19f + 2.2f * sin(a * 13f) + 1.4f * sin(a * 7f + clock * 3f))
+            val r = s * (34f + 3.5f * sin(a * 13f) + 2.2f * sin(a * 7f + clock * 3f))
             p[0] = px + cos(a) * r
             p[1] = py + sin(a) * r
         }, { s, u ->
             val a = u * PI.toFloat()
             lit(248, 246, 242, 1f - 0.28f * s * s * (0.5f + 0.5f * (cos(a) * 0.4f + sin(a) * 0.9f)) + 0.1f * fuzz(s, u))
         })
+        c.restore()
     }
 }
