@@ -1884,7 +1884,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val pMouthDark = paint(0xFF2A0C10.toInt())
     private val pMouthLine = paint(0xFF3A160E.toInt(), Paint.Style.STROKE, 3.4f)
     private val pLip = paint(0x883A160E.toInt(), Paint.Style.STROKE, 1.8f)
-    private val pTongue = paint(0xFFC4505E.toInt())
+    private val pTongue = paint(0xFFD94444.toInt())
     private val tongueMesh = TongueMesh()
     private val pTeeth = paint(0xFFEDEBE4.toInt())
     private val pStar = paint(0xFFFFF176.toInt())
@@ -2897,7 +2897,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.drawPath(mp, pLip)
 
         // tongue out: a triangle mesh that shoots out over the lower lip and wobbles (bleh!)
-        tongueMesh.draw(c, w, lm)
+        tongueMesh.draw(c, lm)
         c.restore()
     }
 
