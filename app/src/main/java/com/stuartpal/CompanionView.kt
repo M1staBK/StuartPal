@@ -415,7 +415,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     @Volatile private var bCouch: Bitmap? = null
     @Volatile private var bBucket: Bitmap? = null
     @Volatile private var bBanana: Bitmap? = null
-    @Volatile private var bTongue: Bitmap? = null
     @Volatile private var bPeel: Bitmap? = null
     @Volatile private var bKernel: Bitmap? = null
     @Volatile private var ready = false
@@ -440,7 +439,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     bBanana = prop("banana.png", 130f)
                     bPeel = prop("peel.png", 120f)
                     bKernel = prop("kernel.png", 28f)
-                    bTongue = bmp("tongue.png")
                 } catch (_: Throwable) {
                 }
                 ready = true
@@ -1750,6 +1748,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         mouthO = lerp(mouthO, gO, dt * (if (dancing) 22f else 12f))
         mouthW = lerp(mouthW, gW, dt * 12f)
         tongue = lerp(tongue, gT, dt * 14f)
+        tongueMesh.update(dt, gT)
     }
 
     private fun keyboardCheck() {
@@ -1886,10 +1885,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val pMouthLine = paint(0xFF3A160E.toInt(), Paint.Style.STROKE, 3.4f)
     private val pLip = paint(0x883A160E.toInt(), Paint.Style.STROKE, 1.8f)
     private val pTongue = paint(0xFFC4505E.toInt())
+    private val tongueMesh = TongueMesh()
     private val pTeeth = paint(0xFFEDEBE4.toInt())
-    private val pTongueEdge = paint(0x88802030.toInt(), Paint.Style.STROKE, 2.2f)
-    private val pTongueLine = paint(0xFF8E2F3E.toInt(), Paint.Style.STROKE, 2.6f)
-    private val pTongueShine = paint(0x55FFFFFF)
     private val pStar = paint(0xFFFFF176.toInt())
     private val pDrop = paint(0xCC7EC8FF.toInt())
     private val pAnger = paint(0xFFE53935.toInt(), Paint.Style.STROKE, 3f)
@@ -2871,7 +2868,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val th = min(12f, 3f + o * 16f)                    // teeth along the top lip
             rf.set(-w * 0.42f, um - 4f, w * 0.42f, um + th)
             c.drawRoundRect(rf, 4f, 4f, pTeeth)
-            if (o > 0.3f && tongue < 0.3f) {                   // tongue resting inside
+            if (o > 0.3f || tongue > 0.03f) {                  // back of the tongue, inside
                 rf.set(-w * 0.32f, lm - o * 17f, w * 0.32f, lm + 8f)
                 c.drawOval(rf, pTongue)
             }
@@ -2899,16 +2896,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         pMouthLine.alpha = 255
         c.drawPath(mp, pLip)
 
-        // tongue out: your drawing, flopping over the lower lip to one side (bleh!)
-        val tongueArt = bTongue
-        if (tongue > 0.03f && tongueArt != null) {
-            val top = lm - w * 0.1f
-            c.save()
-            c.rotate(sin(t * 15f) * 6f * tongue, 0f, top)
-            rf.set(-w * 0.23f * tongue, top, w * 0.46f * tongue, top + w * 0.35f * tongue)
-            c.drawBitmap(tongueArt, null, rf, bp)
-            c.restore()
-        }
+        // tongue out: a triangle mesh that shoots out over the lower lip and wobbles (bleh!)
+        tongueMesh.draw(c, w, lm)
         c.restore()
     }
 
