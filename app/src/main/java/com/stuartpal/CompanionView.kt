@@ -144,13 +144,27 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     interface Host {
         fun layout(x: Int, y: Int, size: Int)
         fun setTouchable(on: Boolean)
+        fun showWheel(x: Float, y: Float)
+        fun showWheel(x: Float, y: Float)
     }
     var host: Host? = null
 
     enum class S { IDLE, WALK, RUN, WAVE, LOOK, SIT, SLEEP, WAKE, DRAGGED, FLY, FALLEN, GETUP, FOLLOW, CLIMB, PERCH, SNAP, DANCE, TAUNT, CRY, TANTRUM, WATCH, BIT }
     enum class Mood { HAPPY, CURIOUS, SCARED, DIZZY, SLEEPY, ANGRY, OUCH, SILLY, SAD, CRYING, FURIOUS, LAUGHING, MUNCHING }
     private enum class Bit { BANANA, BUM, TAPGLASS, SNEEZE, HICCUP }
-    private enum class T { NONE, PENDING, DRAG, FOLLOW }
+    private enum class T { NONE, PENDING, DRAG, FOLLOW, HOLD }
+
+    // ---- quick wheel (double tap and hold) and lock in place
+    var locked = false
+    private var lastTapUp = 0L
+    private val singleTap = Runnable { knock() }
+    private val openWheel = Runnable {
+        if (touch == T.HOLD) {
+            touch = T.NONE
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            host?.showWheel(cx, cy)
+        }
+    }
 
     // ---- size / units --------------------------------------------------------------------------------
     private val d = ctx.resources.displayMetrics.density
@@ -182,7 +196,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var touchThrough = false
     private var onCamera = false
     /** True when he must not move by himself: inside an app, or sitting on the camera. */
-    private val pinned: Boolean get() = !physics || onCamera
+    private val pinned: Boolean get() = !physics || onCamera || locked
 
     // ---- simulation state -------------------------------------------------------------------------------
     private var cx = 0f
@@ -853,6 +867,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun startDrag() {
+        if (locked) { touch = T.NONE; return }
         touch = T.DRAG
         onCamera = false
         idleT = 0f
@@ -1786,8 +1801,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val ex = (rx - cx) / (halfW * 1.5f)
                 val ey = (ry - cy) / (halfH * 1.15f)
                 if (ex * ex + ey * ey <= 1f) {
-                    touch = T.PENDING
-                } else if (physics && !onCamera) {
+                    val wheelOn = context.getSharedPreferences("pal", Context.MODE_PRIVATE).getBoolean("wheel", false)
+                    if (wheelOn && downTime - lastTapUp < 320) {     // second tap, still held: the wheel
+                        removeCallbacks(singleTap)
+                        touch = T.HOLD
+                        postDelayed(openWheel, 350)
+                    } else touch = T.PENDING
+                } else if (physics && !onCamera && !locked) {
                     touch = T.FOLLOW                 // inside the ring: he runs to your finger
                     followActive = true
                     goal = null
@@ -1805,11 +1825,21 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 lastEvT = e.eventTime
                 lastMoveMs = SystemClock.uptimeMillis()
                 fingerX = rx; fingerY = ry
-                if (touch == T.PENDING && hypot(rx - downX, ry - downY) > 8f * d) startDrag()
+                if ((touch == T.PENDING || touch == T.HOLD) && hypot(rx - downX, ry - downY) > 8f * d) {
+                    removeCallbacks(openWheel)
+                    startDrag()
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 when (touch) {
-                    T.PENDING -> if (e.actionMasked == MotionEvent.ACTION_UP) knock()
+                    T.PENDING -> if (e.actionMasked == MotionEvent.ACTION_UP) {
+                        val wheelOn = context.getSharedPreferences("pal", Context.MODE_PRIVATE).getBoolean("wheel", false)
+                        if (wheelOn) {                              // wait a moment in case a second tap is coming
+                            lastTapUp = SystemClock.uptimeMillis()
+                            postDelayed(singleTap, 320)
+                        } else knock()
+                    }
+                    T.HOLD -> { removeCallbacks(openWheel); if (e.actionMasked == MotionEvent.ACTION_UP) knock() }
                     T.DRAG -> release()
                     else -> {}
                 }

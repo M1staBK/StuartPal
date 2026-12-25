@@ -101,7 +101,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; music.stop(); view?.pause() }
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; closeWheel(); music.stop(); view?.pause() }
                 Intent.ACTION_SCREEN_ON -> { screenOn = true; view?.start() }
             }
         }
@@ -131,6 +131,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         if (view != null) return
         val v = CompanionView(this, prefs.getInt("size", 64).toFloat())
         v.host = this
+        v.locked = prefs.getBoolean("locked", false)
         lp = WindowManager.LayoutParams(
             200, 200,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -152,7 +153,51 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         v.start()
     }
 
+    // ---- quick wheel ---------------------------------------------------------------------------------------------------
+    private var wheel: WheelView? = null
+
+    override fun showWheel(x: Float, y: Float) {
+        closeWheel()
+        val slots = listOf(if (prefs.getBoolean("locked", false)) "unlock" else "lock") +
+            QuickActions.chosen(prefs.getString("wheelSlots", null))
+        val w = WheelView(this, x, y, slots) { id -> closeWheel(); if (id != null) runWheel(id) }
+        val wlp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
+        wheel = w
+        wm.addView(w, wlp)
+    }
+
+    private fun closeWheel() {
+        wheel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        wheel = null
+    }
+
+    fun setLocked(on: Boolean) {
+        prefs.edit().putBoolean("locked", on).apply()
+        view?.locked = on
+    }
+
+    private fun runWheel(id: String) {
+        when (id) {
+            "lock" -> setLocked(true)
+            "unlock" -> setLocked(false)
+            "dance" -> testDance()
+            "tongue" -> testTaunt()
+            "couch" -> watchTogether(!watchManual)
+            "drop" -> dropIn()
+            "hide" -> setActive(false)
+            "banana" -> testAction("bit:0")
+            else -> testAction(id)
+        }
+    }
+
     private fun removeOverlay() {
+        closeWheel()
         view?.let {
             it.pause()
             try { wm.removeView(it) } catch (_: Exception) {}

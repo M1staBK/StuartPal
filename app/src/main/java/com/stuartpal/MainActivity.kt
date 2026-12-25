@@ -133,6 +133,34 @@ class MainActivity : Activity() {
             }
         })
         card()
+        root.addView(label("Quick wheel", 19f, ink))
+        root.addView(label("Double tap him and keep holding to open a wheel around him. Lock is always in it.", 13f, muted))
+        root.addView(sw("Quick wheel", "wheel", false).apply {
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean("wheel", on).apply()
+                if (!on) {                                  // never leave him locked with no way to unlock
+                    prefs.edit().putBoolean("locked", false).apply()
+                    CompanionService.instance?.setLocked(false)
+                }
+            }
+        })
+        root.addView(label("Your slots (up to ${QuickActions.MAX_SLOTS})", 15f, ink))
+        val slots = QuickActions.chosen(prefs.getString("wheelSlots", null)).toMutableList()
+        for ((id, name) in QuickActions.ALL) root.addView(sw(name, "slot_$id", false).apply {
+            setOnCheckedChangeListener(null)
+            isChecked = id in slots
+            setCompoundDrawablesRelativeWithIntrinsicBounds(IconDrawable(id, cobalt, dp(22)), null, null, null)
+            compoundDrawablePadding = dp(12)
+            setOnCheckedChangeListener { button, on ->
+                if (!on) slots.remove(id)
+                else if (id !in slots) {
+                    if (slots.size < QuickActions.MAX_SLOTS) slots.add(id) else button.isChecked = false
+                }
+                prefs.edit().putString("wheelSlots", slots.joinToString(",")).apply()
+            }
+        })
+
+        card()
         root.addView(label("Try things out", 19f, ink))
         root.addView(button("Test: make him dance for 15 s") { CompanionService.instance?.testDance() })
         root.addView(button("Test: make him stick his tongue out") { CompanionService.instance?.testTaunt() })
