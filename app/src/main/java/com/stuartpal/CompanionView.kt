@@ -65,7 +65,7 @@ private class Part {
 
 // The arm is bent on a narrow strip cut around it. A mesh as wide as the whole sprite folds over itself at the elbow.
 private const val MESH_W = 4
-private const val MESH_H = 32
+private const val MESH_H = 48
 private const val STRIP_HALF = 32f       // the arm is about 45 wide, plus a clear margin for smooth edges
 private const val STRIP_TOP = 232f
 private const val STRIP_BOTTOM = 456f
@@ -2381,11 +2381,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
         if (farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+        val wigGrow = (stateT / 0.85f).coerceIn(0f, 1f)
+        if (purpleAntic) drawRedWig(c, fi, psi, wigGrow, behind = true)
         c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
         drawEye(c, fi, if (flip) -1f else 1f, ay)
         c.drawBitmap(body, null, full, bp)
         drawMouth(c, fi)
-        if (purpleAntic) drawRedWig(c, fi, (stateT / 0.85f).coerceIn(0f, 1f))
+        if (purpleAntic) drawRedWig(c, fi, psi, wigGrow, behind = false)
         if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         c.restore()
@@ -2432,9 +2434,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
     /** Bend of the arm [s] pixels down from the shoulder: the elbow turn [bs] around the elbow, the trailing hand [fl] towards the tip. */
-    private fun armAngle(s: Float, bs: Float, fl: Float): Float =
-        rad(bs * smooth01((s - 52f) / 64f) + fl * smooth01((s - 14f) / 160f))
-
     /** An arm whose hand has been sent somewhere: the elbow sits where the shoulder and hand circles cross, so nothing stretches. */
     private fun drawBentArm(c: Canvas, arm: Bitmap, r: Reach) {
         val a = smooth01(r.amt)
@@ -2453,26 +2452,35 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val ey = sy + uy * along0 - ux * out
         val hx = sx + ux * d
         val hy = sy + uy * d
-        // shoulder -> elbow -> hand, with a small rounded corner at the elbow
-        val round = 8f
-        val ax = ex + (sx - ex) * round / upper
-        val ay = ey + (sy - ey) * round / upper
-        val bx = ex + (hx - ex) * round / fore
-        val by = ey + (hy - ey) * round / fore
+        drawSleeve(c, arm, sx, sy, ex, ey, hx, hy, upper, fore)
+        if (r.sd > 0f) drawHeldBanana(c, hx, hy, 0f)
+    }
+
+    /** Every arm in every animation is drawn here: shoulder, elbow, hand, with a long rounded curve at the elbow. */
+    private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
+                           upper: Float, fore: Float) {
+        val total = upper + fore
+        // shoulder -> elbow -> hand
+        val roundUp = upper * 0.75f
+        val roundFore = min(fore * 0.6f, roundUp * 1.6f)
+        val ax = ex + (sx - ex) * roundUp / upper
+        val ay = ey + (sy - ey) * roundUp / upper
+        val bx = ex + (hx - ex) * roundFore / fore
+        val by = ey + (hy - ey) * roundFore / fore
         val n = 48
         val xs = FloatArray(n + 1)
         val ys = FloatArray(n + 1)
         val ls = FloatArray(n + 1)
         for (i in 0..n) {
             when {
-                i <= 12 -> { val u = i / 12f; xs[i] = lerp(sx, ax, u); ys[i] = lerp(sy, ay, u) }
-                i <= 24 -> {
-                    val u = (i - 12) / 12f
+                i <= 8 -> { val u = i / 8f; xs[i] = lerp(sx, ax, u); ys[i] = lerp(sy, ay, u) }
+                i <= 32 -> {
+                    val u = (i - 8) / 24f
                     val v = 1f - u
                     xs[i] = v * v * ax + 2f * v * u * ex + u * u * bx
                     ys[i] = v * v * ay + 2f * v * u * ey + u * u * by
                 }
-                else -> { val u = (i - 24) / 24f; xs[i] = lerp(bx, hx, u); ys[i] = lerp(by, hy, u) }
+                else -> { val u = (i - 32) / 16f; xs[i] = lerp(bx, hx, u); ys[i] = lerp(by, hy, u) }
             }
             if (i > 0) ls[i] = ls[i - 1] + hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
         }
@@ -2490,20 +2498,27 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val dx = xs[i] - xs[i - 1]
             val dy = ys[i] - ys[i - 1]
             val len = max(0.001f, hypot(dx, dy))
+            // average the direction over a short stretch so the sleeve doesn't crease at the elbow
+            val i0 = max(0, i - 4)
+            val i1 = min(n, i + 3)
+            val sdx = xs[i1] - xs[i0]
+            val sdy = ys[i1] - ys[i0]
+            val slen = max(0.001f, hypot(sdx, sdy))
             val tx = dx / len
             val ty = dy / len
+            val nx = sdx / slen
+            val ny = sdy / slen
             val extra = along - ls[i - 1]
             val px = xs[i - 1] + tx * extra
             val py = ys[i - 1] + ty * extra
             for (m in 0..MESH_W) {
                 val off = left + m * width / MESH_W - Spec.AXIS
                 val k2 = (j * (MESH_W + 1) + m) * 2
-                meshV[k2] = px + off * ty
-                meshV[k2 + 1] = py - off * tx
+                meshV[k2] = px + off * ny
+                meshV[k2 + 1] = py - off * nx
             }
         }
         c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
-        if (r.sd > 0f) drawHeldBanana(c, hx, hy, 0f)
     }
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
@@ -2513,48 +2528,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val bs = l.bendScreen(psi, sd).coerceIn(-80f, 80f)
         // no trailing while touching his face; less trailing the more the elbow is bent
         val fl = if (armsOver) 0f else l.flop(ru) * (1f - abs(bs) / 60f).coerceIn(0f, 1f)
-        var hx = Spec.AXIS                                              // where the glove ends up, in the arm's own frame (for holding a banana)
-        var hy = 424f
-        var hAng = 0f
         c.save()
         c.translate(dx, 0f)
         c.rotate(ru, Spec.AXIS, Spec.SHOULDER_Y)
-        // always drawn with the same mesh, straight or bent, so nothing pops when a bend starts
-        val strip = stripOf(arm)
-        val k = arm.width / Spec.FW                                     // bitmap pixels per sprite pixel
-        val left = stripX / k
-        val width = strip.width / k
-        val top = stripY / k
-        val rowH = strip.height / k / MESH_H
-        var px = Spec.AXIS
-        var py = Spec.SHOULDER_Y
-        var prevS = 0f
-        for (j in 0..MESH_H) {
-            val y = top + j * rowH
-            val sj = y - Spec.SHOULDER_Y
-            var nxv = 1f
-            var nyv = 0f
-            var cxr = Spec.AXIS
-            var cyr = y
-            if (sj > 0f) {
-                val ds = sj - prevS
-                val mid = armAngle(prevS + ds * 0.5f, bs, fl)
-                px -= sin(mid) * ds
-                py += cos(mid) * ds
-                prevS = sj
-                val ang = armAngle(sj, bs, fl)
-                nxv = cos(ang); nyv = sin(ang)
-                cxr = px; cyr = py
-                if (y <= 420f) { hx = px; hy = py; hAng = ang }
-            }
-            for (i in 0..MESH_W) {
-                val off = left + i * width / MESH_W - Spec.AXIS
-                val k2 = (j * (MESH_W + 1) + i) * 2
-                meshV[k2] = cxr + off * nxv
-                meshV[k2 + 1] = cyr + off * nyv
-            }
-        }
-        c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
+        // upper arm and forearm are half each; a loose arm trails a little at the elbow and a bit more at the hand
+        val half = 79f
+        val a1 = rad(fl * 0.3f)
+        val a2 = rad(bs + fl)
+        val ex = Spec.AXIS - sin(a1) * half
+        val ey = Spec.SHOULDER_Y + cos(a1) * half
+        val hx = ex - sin(a2) * half                                    // where the glove ends up (for holding a banana)
+        val hy = ey + cos(a2) * half
+        drawSleeve(c, arm, Spec.AXIS, Spec.SHOULDER_Y, ex, ey, hx, hy, half, half)
         if (l === armB) drawHeldBanana(c, hx, hy, ru)
         c.restore()
     }
@@ -2658,39 +2643,28 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             0f, 0f, 0f, 1f, 0f)))
     }
 
-    /** The furry wig is drawn once into this bitmap, then reused every frame. */
-    private val wigBmp: Bitmap by lazy { makeFurWig() }
+    /** One tuft of fur, fur flowing to the right. Drawn once in a few variants, then reused all over the head. */
+    private val tuftBmps: Array<Bitmap> by lazy { Array(3) { makeTuft(it) } }
 
-    private fun makeFurWig(): Bitmap {
-        // covers frame coordinates x -16..340, y -56..160 at twice the resolution
-        val bmp = Bitmap.createBitmap(712, 432, Bitmap.Config.ARGB_8888)
+    private fun makeTuft(seed: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(208, 208, Bitmap.Config.ARGB_8888)     // local -52..52 at twice the resolution
         val c = Canvas(bmp)
         c.scale(2f, 2f)
-        c.translate(16f, 56f)
-        // x, y, radius of each tuft
-        val tufts = arrayOf(
-            floatArrayOf(72f, 108f, 24f), floatArrayOf(252f, 108f, 24f),
-            floatArrayOf(72f, 72f, 30f), floatArrayOf(252f, 72f, 30f),
-            floatArrayOf(96f, 40f, 32f), floatArrayOf(228f, 40f, 32f),
-            floatArrayOf(132f, 18f, 34f), floatArrayOf(192f, 18f, 34f),
-            floatArrayOf(162f, 8f, 34f), floatArrayOf(130f, 34f, 24f),
-            floatArrayOf(162f, 30f, 25f), floatArrayOf(194f, 34f, 24f))
-        val base = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8F0D0D.toInt() }
-        for (t in tufts) c.drawCircle(t[0], t[1], t[2], base)
+        c.translate(52f, 52f)
+        c.drawCircle(0f, 0f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8F0D0D.toInt() })
         val fur = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-        val rnd = Random(7)
+        val rnd = Random(7 + seed)
         val colours = intArrayOf(0xFF9E1111.toInt(), 0xFFC81A1A.toInt(), 0xFFE52B22.toInt(), 0xFFFF6A52.toInt())
-        val counts = intArrayOf(220, 200, 160, 50)
+        val counts = intArrayOf(130, 120, 90, 30)
         val strand = Path()
         for (layer in colours.indices) {
             fur.color = colours[layer]
-            for (t in tufts) repeat(counts[layer]) {
+            repeat(counts[layer]) {
                 val a = rnd.nextFloat() * 6.2832f
-                val d = sqrt(rnd.nextFloat()) * t[2]
-                val x = t[0] + cos(a) * d
-                val y = t[1] + sin(a) * d
-                // strands flow outwards from the top of the head, with some frizz
-                val dir = atan2(y - 75f, x - 162f) + (rnd.nextFloat() - 0.5f) * 1.3f
+                val q = sqrt(rnd.nextFloat()) * 25f
+                val x = cos(a) * q
+                val y = sin(a) * q
+                val dir = atan2(y, x + 18f) + (rnd.nextFloat() - 0.5f) * 1.2f
                 val len = 7f + rnd.nextFloat() * 11f
                 val bend = (rnd.nextFloat() - 0.5f) * 8f
                 strand.reset()
@@ -2704,21 +2678,50 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         return bmp
     }
 
-    /** Furry red clown wig. The base is opaque so the head never shows through; it pops in by growing. */
-    private fun drawRedWig(c: Canvas, fi: Int, progress: Float) {
+    /** Where each tuft grows: { angle round the head (0 = front), distance from the middle, height, size }. */
+    private val wigTufts: List<FloatArray> by lazy {
+        val out = ArrayList<FloatArray>()
+        out.add(floatArrayOf(0f, 0f, 4f, 36f))                                                   // crown
+        for (i in 0 until 6) out.add(floatArrayOf(i * 60f + 30f, 45f, 14f, 34f))                  // top
+        for (i in 0 until 10) out.add(floatArrayOf(i * 36f + 18f, 80f, 38f, 30f))                 // hairline
+        for (a in intArrayOf(80, 112, 146, 180, 214, 248, 280)) out.add(floatArrayOf(a.toFloat(), 90f, 72f, 30f))   // sides, back
+        for (a in intArrayOf(96, 130, 163, 197, 230, 264)) out.add(floatArrayOf(a.toFloat(), 90f, 104f, 24f))       // nape
+        out
+    }
+    private val wigPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * Furry red clown wig that turns with him. Each tuft has a place around the head, so front, sides and back all look
+     * right. Tufts on the far side are drawn [behind] the body, the rest in front of it.
+     */
+    private fun drawRedWig(c: Canvas, fi: Int, psi: Float, progress: Float, behind: Boolean) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0f) return
         c.save()
         // keep the goggle clear of the fur while it faces us
-        if (Spec.HOLE_RX[fi] >= 1f) {
+        if (!behind && Spec.HOLE_RX[fi] >= 1f) {
             val goggle = Path()
             val rx = Spec.HOLE_RX[fi] * 1.25f
             goggle.addOval(Spec.EYE_CX[fi] - rx, Spec.HY - ER * 1.25f, Spec.EYE_CX[fi] + rx, Spec.HY + ER * 1.25f, Path.Direction.CW)
             c.clipOutPath(goggle)
         }
         c.scale(p, p, Spec.AXIS, 50f)
-        rf.set(-16f, -56f, 340f, 160f)
-        c.drawBitmap(wigBmp, null, rf, null)
+        // far tufts first, so nearer ones overlap them
+        for (tuft in wigTufts.sortedBy { it[1] * cos(rad(it[0]) + psi) }) {
+            val turn = rad(tuft[0]) + psi
+            val depth = tuft[1] * cos(turn)
+            if ((depth < -1f) != behind) continue
+            val x = Spec.AXIS + tuft[1] * sin(turn)
+            val y = tuft[2] + depth * 0.06f                           // we look down on him very slightly
+            val size = tuft[3] / 32f
+            c.save()
+            c.translate(x, y)
+            c.rotate(Math.toDegrees(atan2(y - 75f, x - Spec.AXIS).toDouble()).toFloat())
+            c.scale(size, size)
+            rf.set(-52f, -52f, 52f, 52f)
+            c.drawBitmap(tuftBmps[((tuft[0] + tuft[2]).toInt()) % 3], null, rf, wigPaint)
+            c.restore()
+        }
         c.restore()
     }
 
