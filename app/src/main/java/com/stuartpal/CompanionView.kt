@@ -1275,7 +1275,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 r.ang = goal; r.dist = d; r.upper = r.wantUpper; r.lift = r.wantLift; r.bend = r.wantBend
                 r.inset = r.wantInset; r.palm = r.wantPalm
             } else {
-                val k = min(1f, dt * 9f)
+                val k = min(1f, dt * (if (state == S.BIT && bit == Bit.TAPGLASS) 30f else 9f))
                 r.ang += wrapRad(goal - r.ang) * k
                 r.dist = lerp(r.dist, d, k)
                 r.upper = lerp(r.upper, r.wantUpper, k)
@@ -1457,11 +1457,21 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     }
                     Bit.TAPGLASS -> {                       // leans in and knocks on the screen from the inside
                         armsOver = true
-                        val kn = if (tt > 2.2f && tt < 4.8f) max(0f, sin((tt - 2.2f) * 10.2f)) else 0f
                         pose(armA, 6f, 1f, 0f, dt)
                         pose(armB, 6f, 1f, 0f, dt)
-                        if (tt > 2f && tt < 5.2f) sendHand(reachR, Spec.AXIS + 100f - 14f * kn, 200f - 10f * kn, bend = -1f)   // knocking
-                        tBob = kn * 2f
+                        if (tt >= 2f && tt < 4.2f) {          // wind right up, then slam; both fists for the last one
+                            val q = ((tt - 2.2f) / 0.5f).coerceAtLeast(0f)
+                            val i = q.toInt()
+                            val down = q - i >= 0.6f
+                            val x = if (down) 80f else 170f
+                            val y = if (down) 205f else 100f
+                            if (i % 2 == 0 || i >= 3) sendHand(reachR, Spec.AXIS + x, y, bend = -1f)
+                            if (i % 2 == 1 || i >= 3) sendHand(reachL, Spec.AXIS - x, y)
+                            tRock = if (down) 0f else if (i % 2 == 0) 7f else -7f
+                        } else if (tt >= 4.2f && tt < 5f) {   // face and palms squashed on the glass
+                            sendHand(reachR, Spec.AXIS + 105f, 185f, bend = -1f, palm = 1f)
+                            sendHand(reachL, Spec.AXIS - 105f, 185f, palm = 1f)
+                        }
                     }
                     Bit.SNEEZE -> {
                         if (tt < 1.4f) {
@@ -1652,10 +1662,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         armB.stepLag(rB, dt, acc * 1.5f * cos(rad(rB)))
         if (walkingUp()) {
             val g = sin(stateT * PI_F * 2f)
-            armA.set(16f + 14f * g, 1f, 0.4f, 1f); armB.set(16f - 14f * g, 1f, 0.4f, 1f)
+            val back = stateT >= 5f
+            val out = if (back) 38f else 16f                   // arms out for balance going backwards
+            val swing = if (back) -22f else 14f
+            armA.set(out + swing * g, 1f, 0.4f, 1f); armB.set(out - swing * g, 1f, 0.4f, 1f)
             armA.lag = armA.rot(psiArm, 0f, -1f); armA.lagV = 0f
             armB.lag = armB.rot(psiArm, 0f, 1f); armB.lagV = 0f
-            liftA = max(0f, g) * 16f; liftB = max(0f, -g) * 16f
+            val lift = if (back) 24f else 16f
+            liftA = max(0f, g) * lift; liftB = max(0f, -g) * lift
+            if (back) yaw = g * 16f                            // hips swing as each foot reaches behind
             bob = 0f; rock = 0f                     // the whole body waddles together instead
         }
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
@@ -1774,7 +1789,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private val winWatch = (bodyH * 2.0f).toInt()
     private fun desiredWin(): Int = when {
-        zoom > 0.01f || (state == S.BIT && bit == Bit.TAPGLASS) -> (bodyH * 3.2f).toInt()                // room for him up close
+        zoom > 0.01f || (state == S.BIT && bit == Bit.TAPGLASS) -> min((bodyH * 3.2f).toInt(), max(screenW, winSmall))   // never wider than the screen                // room for him up close
         state == S.WATCH || couchAmt > 0.02f -> winWatch
         physics && !onCamera -> winFull
         else -> winSmall
@@ -2178,11 +2193,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (!canAct()) return
         purpleAntic = purple                       // 5% of random antics, or forced by a test button
         bit = b ?: Bit.values().random()
+        hits = 0
         bitFlag = 0; goal = null; danceHold = 2f
         actionDur = when (bit) {
             Bit.BANANA -> 7.4f
             Bit.BUM -> 4.4f
-            Bit.TAPGLASS -> 6.4f
+            Bit.TAPGLASS -> 7.3f
             Bit.SNEEZE -> 3.6f
             Bit.HICCUP -> 4f
         }
@@ -2259,12 +2275,14 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
             Bit.TAPGLASS -> {
                 if (tt > 2.3f && once(1)) say("Bello?", 1.6f, true)
-                val kn = ((tt - 2.2f) / 0.62f).toInt()
-                if (tt > 2.2f && kn in 0..3 && kn >= bitFlag / 16) {          // a ripple on the glass for every knock
-                    bitFlag = (kn + 1) * 16 or (bitFlag and 15)
-                    toWin(Spec.AXIS + 25f, 215f)
-                    spawn(P_RING, fx, fy, 0f, 0f, 0.6f, 1f)
-                    pulse = 1f
+                val n = ((tt - 2.2f - 0.3f) / 0.5f + 1f).toInt()     // lands as the fist does
+                if (tt >= 2.5f && n in 1..4 && n > bitFlag / 16) {
+                    bitFlag = n * 16 or (bitFlag and 15)
+                    hits = n
+                    val force = if (n == 4) 2f else 1f
+                    shakeX = 5f * d * force * (if (n % 2 == 0) 1f else -1f); shakeY = 4f * d * force
+                    squashV += 1.1f * force
+                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 }
                 if (tt > 4.8f && once(2)) say("Papoy?", 1.4f, true)
             }
@@ -2402,23 +2420,43 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val faceX = width / 2f + subX
             val faceY = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k
             val g = if (walkingUp()) sin(stateT * PI_F * 2f) else 0f       // one foot per step
-            walkUp.draw(c, faceX, faceY, bodyH, zoom, g * 4f, abs(g) * bodyH * 0.04f) { drawHim(it) }
+            val dir = if (stateT < 3f) 1f else -1f
+            walkUp.draw(c, faceX, faceY, bodyH, zoom, g * 4f * dir, abs(g) * bodyH * 0.04f) { drawHim(it) }
+            drawCracks(c)
         } else drawHim(c)
     }
 
     private val walkUp = WalkUp()
 
-    private fun walkingUp() = state == S.BIT && bit == Bit.TAPGLASS && (stateT < 2f || stateT > 5.2f)
+    private fun walkingUp() = state == S.BIT && bit == Bit.TAPGLASS && (stateT < 2f || (stateT >= 5f && stateT < 7f))
 
-    /** How close he is during the knock: four footsteps in, a pause at the screen, then back. */
+    private fun stepped(q: Float): Float {
+        val f = q - floor(q)
+        return ((floor(q) + f * f * (3f - 2f * f)) / 4f).coerceIn(0f, 1f)
+    }
+
+    /** How close he is: 0 = his own spot, 1 = at the glass, a bit over 1 while he squashes his face on it. */
     private fun approachAt(tt: Float): Float = when {
-        tt < 2f -> {
-            val q = tt * 2f
-            val f = q - floor(q)
-            (floor(q) + f * f * (3f - 2f * f)) / 4f
+        tt < 2f -> stepped(tt * 2f)
+        tt < 4.2f -> 1f
+        tt < 5f -> 1f + 0.12f * sin((tt - 4.2f) / 0.8f * PI_F)
+        tt < 7f -> 1f - stepped((tt - 5f) * 2f)
+        else -> 0f
+    }
+
+    private val cracks = GlassCracks()
+    private var hits = 0
+
+    private fun drawCracks(c: Canvas) {
+        if (hits == 0 || state != S.BIT || bit != Bit.TAPGLASS) return
+        val grow = 1f + 1.3f * zoom
+        val alpha = ((6.6f - stateT) / 1.2f).coerceIn(0f, 1f)        // heals as he backs away
+        for (i in 0 until hits) {
+            val side = if (i % 2 == 0) 1f else -1f
+            val x = width / 2f + subX + side * (80f + i * 6f) * k * grow
+            val y = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k + zoom * bodyH * 0.2f + (205f - i * 9f - Spec.HY) * k * grow
+            cracks.draw(c, x, y, bodyH * (0.35f + 0.1f * i), 31 + i, alpha)
         }
-        tt < 5.2f -> 1f
-        else -> max(0f, 1f - (tt - 5.2f) / 1.2f)
     }
 
     private fun drawHim(c: Canvas) {
