@@ -63,12 +63,9 @@ private class Part {
     var life = 0f; var max = 1f; var size = 1f; var rot = 0f; var vr = 0f
 }
 
-// The arm is bent on a narrow strip cut around it. A mesh as wide as the whole sprite folds over itself at the elbow.
+// Arms and legs are smooth tubes of triangles laid along shoulder -> elbow -> hand (hip -> knee -> ankle).
 private const val MESH_W = 4
-private const val MESH_H = 48
-private const val STRIP_HALF = 32f       // the arm is about 45 wide, plus a clear margin for smooth edges
-private const val STRIP_TOP = 232f
-private const val STRIP_BOTTOM = 456f
+private const val MESH_H = 56
 
 private fun wrapDeg(a: Float): Float {
     var x = a
@@ -418,6 +415,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     @Volatile private var bCouch: Bitmap? = null
     @Volatile private var bBucket: Bitmap? = null
     @Volatile private var bBanana: Bitmap? = null
+    @Volatile private var bTongue: Bitmap? = null
     @Volatile private var bPeel: Bitmap? = null
     @Volatile private var bKernel: Bitmap? = null
     @Volatile private var ready = false
@@ -442,6 +440,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     bBanana = prop("banana.png", 130f)
                     bPeel = prop("peel.png", 120f)
                     bKernel = prop("kernel.png", 28f)
+                    bTongue = bmp("tongue.png")
                 } catch (_: Throwable) {
                 }
                 ready = true
@@ -1411,10 +1410,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         if (cyc > 1.8f) { tBob = abs(sin(wt * 12f)) * 2f; tRock = sin(wt * 6f) * 1.5f }
                     }
                     1 -> { pose(armA, 8f, 1f, 0f, dt); pose(armB, 8f, 1f, 0f, dt); tRock = sin(wt * 22f) * 4f; tBob = abs(sin(wt * 16f)) * 3.5f }
-                    2 -> { pose(armA, 150f, 1f, 0.2f, dt, -20f); pose(armB, 150f, 1f, 0.2f, dt, 20f); tBob = max(0f, 1f - wt * 3f) * 8f }
+                    2 -> { pose(armA, 150f, 1f, 0.2f, dt, 20f); pose(armB, 150f, 1f, 0.2f, dt, 20f); tBob = max(0f, 1f - wt * 3f) * 8f }
                     3 -> {
                         val cw = sin(wt * 9f)
-                        pose(armA, 155f + cw * 8f, 1f, 0.2f, dt, -20f); pose(armB, 150f - cw * 8f, 1f, 0.2f, dt, 20f)
+                        pose(armA, 155f + cw * 8f, 1f, 0.2f, dt, 20f); pose(armB, 150f - cw * 8f, 1f, 0.2f, dt, 20f)
                         tRock = cw * 3f; tBob = abs(cw) * 3f
                     }
                     4 -> { pose(armA, 8f, 1f, 0f, dt); pose(armB, 128f, 1f, 0.2f, dt, 42f + sin(wt * 14f) * 26f) }
@@ -2409,7 +2408,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val nearSd = -farSd
         // normally the far arm is behind the body and the near one in front once he is turned; with his hands on his face (armsOver) or
         // seen from behind both are in front; on the couch both are behind him (the couch covers them)
-        val farBefore = watching || (!armsOver && !fromBehind)
+        val profile = abs(cs) < 0.65f
+        armCs = cs
+        val farBefore = watching || profile || (!armsOver && !fromBehind)
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
         if (farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
@@ -2439,27 +2440,91 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         return best
     }
 
-    // The arm is ONE sprite bent smoothly along a curve (a mesh), so it curves like rubber at the elbow instead of hinging like a pipe.
+    // Each limb is a tube of triangles textured with one cross-section of your own art, so its shading stays and it can bend
+    // any way without tearing. The gloves are separate rigid pieces mounted on the wrists.
     private val meshV = FloatArray((MESH_W + 1) * (MESH_H + 1) * 2)
+    private val pathX = FloatArray(64)
+    private val pathY = FloatArray(64)
+    private val pathL = FloatArray(64)
+    private var pathN = 0
+    private var armCs = 1f                        // cos of the body's turn, for reaching hands
+    private var armTex: Bitmap? = null
+    private var legTex: Bitmap? = null
+    private var gloveBmp: Bitmap? = null
+    private val pCuff = paint(0xFF2E2E36.toInt())
+    private val pCuffShine = paint(0x33FFFFFF)
 
-    private var armStrip: Bitmap? = null
-    private var armStripSource: Bitmap? = null
-    private var stripX = 0
-    private var stripY = 0
+    /** One row of a limb sprite (given in sprite pixels of a 648 wide picture), stretched into a texture. */
+    private fun crossSection(src: Bitmap, x: Int, y: Int, w: Int): Bitmap {
+        val k = src.width / 648f
+        val row = Bitmap.createBitmap(src, (x * k).toInt(), (y * k).toInt(), (w * k).roundToInt(), 1)
+        return Bitmap.createScaledBitmap(row, row.width, 64, true)
+    }
 
-    /** The part of the arm sprite that holds the arm, cut out once. */
-    private fun stripOf(arm: Bitmap): Bitmap {
-        val old = armStrip
-        if (old != null && armStripSource === arm) return old
-        val k = arm.width / Spec.FW
-        stripX = ((Spec.AXIS - STRIP_HALF) * k).toInt()
-        stripY = (STRIP_TOP * k).toInt()
-        val w = (STRIP_HALF * 2f * k).roundToInt()
-        val h = min(arm.height - stripY, ((STRIP_BOTTOM - STRIP_TOP) * k).roundToInt())
-        val cut = Bitmap.createBitmap(arm, stripX, stripY, w, h)
-        armStrip = cut
-        armStripSource = arm
-        return cut
+    private fun pathStart(x: Float, y: Float) { pathN = 0; pathAdd(x, y) }
+
+    private fun pathAdd(x: Float, y: Float) {
+        if (pathN >= pathX.size) return
+        pathX[pathN] = x; pathY[pathN] = y
+        pathL[pathN] = if (pathN == 0) 0f else pathL[pathN - 1] + hypot(x - pathX[pathN - 1], y - pathY[pathN - 1])
+        pathN++
+    }
+
+    private fun pathCurve(cx: Float, cy: Float, x: Float, y: Float, steps: Int) {
+        val x0 = pathX[pathN - 1]
+        val y0 = pathY[pathN - 1]
+        for (i in 1..steps) {
+            val u = i / steps.toFloat()
+            val v = 1f - u
+            pathAdd(v * v * x0 + 2f * v * u * cx + u * u * x, v * v * y0 + 2f * v * u * cy + u * u * y)
+        }
+    }
+
+    private fun pointAt(along: Float, out: FloatArray) {
+        var i = 1
+        while (i < pathN - 1 && pathL[i] < along) i++
+        val seg = max(0.001f, pathL[i] - pathL[i - 1])
+        val u = ((along - pathL[i - 1]) / seg).coerceIn(0f, 1f)
+        out[0] = lerp(pathX[i - 1], pathX[i], u)
+        out[1] = lerp(pathY[i - 1], pathY[i], u)
+    }
+
+    private val ptA = FloatArray(2)
+    private val ptB = FloatArray(2)
+    private val ptC = FloatArray(2)
+
+    /** Lay the texture along the current path: width [w0] at the start to [w1] at the end, the start rounded over [cap]. */
+    private fun drawTube(c: Canvas, tex: Bitmap, w0: Float, w1: Float, cap: Float, skin: Boolean) {
+        val len = pathL[pathN - 1]
+        if (len < 1f) return
+        for (j in 0..MESH_H) {
+            val along = len * j / MESH_H
+            pointAt(along, ptA)
+            pointAt(max(0f, along - 6f), ptB)
+            pointAt(min(len, along + 6f), ptC)
+            val tx = ptC[0] - ptB[0]
+            val ty = ptC[1] - ptB[1]
+            val tl = max(0.001f, hypot(tx, ty))
+            var w = lerp(w0, w1, along / len)
+            if (along < cap) {
+                val q = 1f - along / cap
+                w *= max(0.25f, sqrt(max(0f, 1f - q * q)))
+            }
+            val nx = ty / tl                                    // across the limb; turns smoothly with it, never flips
+            val ny = -tx / tl
+            for (m in 0..MESH_W) {
+                val off = (m / MESH_W.toFloat() - 0.5f) * w
+                val k2 = (j * (MESH_W + 1) + m) * 2
+                meshV[k2] = ptA[0] + off * nx
+                meshV[k2 + 1] = ptA[1] + off * ny
+            }
+        }
+        c.drawBitmapMesh(tex, MESH_W, MESH_H, meshV, 0, null, 0, bp)
+        if (skin && morph > 0.01f) {
+            bp.alpha = (255 * morph).toInt()
+            c.drawBitmapMesh(skinOf(tex), MESH_W, MESH_H, meshV, 0, null, 0, bp)
+            bp.alpha = 255
+        }
     }
 
     private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
@@ -2471,7 +2536,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val total = 158f                                                // real length, shoulder to glove
         val upper = lerp(total / 2f, r.upper, a)
         val fore = total - upper
-        val sx = Spec.AXIS + r.sd * (Spec.ARM_LAT - r.inset * a)
+        val lat = r.sd * (Spec.ARM_LAT - r.inset * a)
+        val turn = lat * (abs(armCs) - 1f)                              // the shoulder follows the body round
+        val sx = Spec.AXIS + lat
         val sy = Spec.SHOULDER_Y - r.lift * a
         val ang = lerp(PI_F / 2f, r.ang, a)                             // from hanging straight down
         val d = lerp(total, r.dist, a).coerceIn(max(1f, abs(fore - upper)), total)
@@ -2483,78 +2550,46 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val ey = sy + uy * along0 - ux * out
         val hx = sx + ux * d
         val hy = sy + uy * d
-        drawSleeve(c, arm, sx, sy, ex, ey, hx, hy, upper, fore)
-        if (r.sd > 0f) drawHeldBanana(c, hx, hy, 0f)
+        drawSleeve(c, arm, sx + turn, sy, ex + turn, ey, hx + turn, hy)
+        if (r.sd > 0f) drawHeldBanana(c, hx + turn, hy, 0f)
     }
 
-    /** Every arm in every animation is drawn here: shoulder, elbow, hand, with a long rounded curve at the elbow. */
-    private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
-                           upper: Float, fore: Float) {
-        val total = upper + fore
-        // shoulder -> elbow -> hand
-        val roundUp = upper * 0.75f
-        val roundFore = min(fore * 0.6f, roundUp * 1.6f)
-        val ax = ex + (sx - ex) * roundUp / upper
-        val ay = ey + (sy - ey) * roundUp / upper
-        val bx = ex + (hx - ex) * roundFore / fore
-        val by = ey + (hy - ey) * roundFore / fore
-        val n = 48
-        val xs = FloatArray(n + 1)
-        val ys = FloatArray(n + 1)
-        val ls = FloatArray(n + 1)
-        for (i in 0..n) {
-            when {
-                i <= 8 -> { val u = i / 8f; xs[i] = lerp(sx, ax, u); ys[i] = lerp(sy, ay, u) }
-                i <= 32 -> {
-                    val u = (i - 8) / 24f
-                    val v = 1f - u
-                    xs[i] = v * v * ax + 2f * v * u * ex + u * u * bx
-                    ys[i] = v * v * ay + 2f * v * u * ey + u * u * by
-                }
-                else -> { val u = (i - 32) / 16f; xs[i] = lerp(bx, hx, u); ys[i] = lerp(by, hy, u) }
-            }
-            if (i > 0) ls[i] = ls[i - 1] + hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
-        }
-        val strip = stripOf(arm)
-        val k = arm.width / Spec.FW
-        val left = stripX / k
-        val width = strip.width / k
-        val top = stripY / k
-        val rowH = strip.height / k / MESH_H
-        for (j in 0..MESH_H) {
-            val sj = top + j * rowH - sy                                // distance down the sprite from the shoulder
-            val along = sj / total * ls[n]
-            var i = 1
-            while (i < n && ls[i] < along) i++
-            val dx = xs[i] - xs[i - 1]
-            val dy = ys[i] - ys[i - 1]
-            val len = max(0.001f, hypot(dx, dy))
-            // average the direction over a short stretch so the sleeve doesn't crease at the elbow
-            val i0 = max(0, i - 4)
-            val i1 = min(n, i + 3)
-            val sdx = xs[i1] - xs[i0]
-            val sdy = ys[i1] - ys[i0]
-            val slen = max(0.001f, hypot(sdx, sdy))
-            val tx = dx / len
-            val ty = dy / len
-            val nx = sdx / slen
-            val ny = sdy / slen
-            val extra = along - ls[i - 1]
-            val px = xs[i - 1] + tx * extra
-            val py = ys[i - 1] + ty * extra
-            for (m in 0..MESH_W) {
-                val off = left + m * width / MESH_W - Spec.AXIS
-                val k2 = (j * (MESH_W + 1) + m) * 2
-                meshV[k2] = px + off * ny
-                meshV[k2 + 1] = py - off * nx
-            }
-        }
-        c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
-        if (morph > 0.01f) {
-            bp.alpha = (255 * morph).toInt()
-            c.drawBitmapMesh(skinOf(strip), MESH_W, MESH_H, meshV, 0, null, 0, bp)
-            bp.alpha = 255
-        }
+    /** Every arm in every animation is drawn here: rooted inside the body, round at the elbow, glove on the wrist. */
+    private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float) {
+        val tex = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
+        val glove = gloveBmp ?: run {
+            val k = arm.width / 648f
+            Bitmap.createBitmap(arm, (281 * k).toInt(), (813 * k).toInt(), (90 * k).toInt(), (76 * k).toInt())
+        }.also { gloveBmp = it }
+        val upperLen = max(1f, hypot(ex - sx, ey - sy))
+        val foreLen = max(1f, hypot(hx - ex, hy - ey))
+        val round = min(upperLen, foreLen) * 0.7f
+        val a = min(0.45f, (upperLen - round) / upperLen)
+        val side = ((sx - Spec.AXIS) / 40f).coerceIn(-1f, 1f)
+
+        // the root sits inside the body, so the shoulder grows out of his side as one rounded shape
+        // (it starts inwards and opposite to where the upper arm goes, so it never doubles back on itself)
+        pathStart(sx + (-side - (ex - sx) / upperLen) * 17f, sy - (ey - sy) / upperLen * 17f)
+        pathCurve(sx, sy, lerp(sx, ex, a), lerp(sy, ey, a), 14)
+        pathAdd(ex + (sx - ex) * round / upperLen, ey + (sy - ey) * round / upperLen)
+        pathCurve(ex, ey, ex + (hx - ex) * round / foreLen, ey + (hy - ey) * round / foreLen, 18)
+        pathAdd(hx, hy)
+        drawTube(c, tex, 43f, 27f, 20f, true)
+
+        // glove and cuff turn with the forearm
+        val fx0 = pathX[pathN - 1] - pathX[pathN - 3]
+        val fy0 = pathY[pathN - 1] - pathY[pathN - 3]
+        val deg = atan2(fy0, fx0) * 180f / PI_F - 90f
+        c.save()
+        c.translate(hx, hy)
+        c.rotate(deg)
+        rf.set(-22f, -15f, 22f, 23f)
+        c.drawBitmap(glove, null, rf, bp)
+        rf.set(-16.5f, -18f, 16.5f, -8f)
+        c.drawRoundRect(rf, 5f, 5f, pCuff)
+        rf.set(-12f, -16.5f, 4f, -14f)
+        c.drawRoundRect(rf, 1.2f, 1.2f, pCuffShine)
+        c.restore()
     }
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
@@ -2564,20 +2599,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val bs = l.bendScreen(psi, sd).coerceIn(-80f, 80f)
         // no trailing while touching his face; less trailing the more the elbow is bent
         val fl = if (armsOver) 0f else l.flop(ru) * (1f - abs(bs) / 60f).coerceIn(0f, 1f)
-        c.save()
-        c.translate(dx, 0f)
-        c.rotate(ru, Spec.AXIS, Spec.SHOULDER_Y)
         // upper arm and forearm are half each; a loose arm trails a little at the elbow and a bit more at the hand
         val half = 79f
-        val a1 = rad(fl * 0.3f)
-        val a2 = rad(bs + fl)
-        val ex = Spec.AXIS - sin(a1) * half
+        val a1 = rad(ru + fl * 0.3f)
+        val a2 = rad(ru + bs + fl)
+        val sx = Spec.AXIS + dx
+        val ex = sx - sin(a1) * half
         val ey = Spec.SHOULDER_Y + cos(a1) * half
         val hx = ex - sin(a2) * half                                    // where the glove ends up (for holding a banana)
         val hy = ey + cos(a2) * half
-        drawSleeve(c, arm, Spec.AXIS, Spec.SHOULDER_Y, ex, ey, hx, hy, half, half)
-        if (l === armB) drawHeldBanana(c, hx, hy, ru)
-        c.restore()
+        drawSleeve(c, arm, sx, Spec.SHOULDER_Y, ex, ey, hx, hy)
+        if (l === armB) drawHeldBanana(c, hx, hy, 0f)
     }
 
     /** The banana in his right hand, kept upright whatever the arm does. */
@@ -2594,12 +2626,25 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun drawLeg(c: Canvas, l: Limb, sd: Float, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
+        val tex = legTex ?: crossSection(legBmp, 272, 890, 105).also { legTex = it }
         val sy = 1f - 0.6f * sitAmt
+        val turn = l.rot(psi, 0f, sd)
+        val a = rad(turn)
+        val reach = 58f                                                 // hip to ankle
+        val hipX = Spec.AXIS + dx
+        val ankleX = hipX - sin(a) * reach
+        val ankleY = Spec.HIP_Y + cos(a) * reach - lift
+        // the hip stays up in the body; a lifted foot folds the knee instead of pulling the whole leg off
+        val kneeX = (hipX + ankleX) / 2f + sd * lift * 0.8f
+        val kneeY = (Spec.HIP_Y + ankleY) / 2f
         c.save()
-        c.translate(dx, -lift)
         c.scale(1f, sy, 0f, Spec.HIP_Y)
-        c.rotate(l.rot(psi, 0f, sd), Spec.AXIS, Spec.HIP_Y)
-        drawPart(c, legBmp)
+        pathStart(hipX, Spec.HIP_Y - 16f)
+        pathAdd(hipX, Spec.HIP_Y)
+        pathCurve(kneeX, kneeY, ankleX, ankleY, 18)
+        drawTube(c, tex, 52f, 50f, 1f, false)
+        c.translate(ankleX - Spec.AXIS, ankleY - (Spec.HIP_Y + reach))
+        c.rotate(turn, Spec.AXIS, Spec.HIP_Y + reach)
         c.drawBitmap(shoe, null, full, bp)
         c.restore()
     }
@@ -2854,28 +2899,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         pMouthLine.alpha = 255
         c.drawPath(mp, pLip)
 
-        // tongue out: hangs over the lower lip and wiggles (bleh!)
-        if (tongue > 0.03f) {
-            val len = tongue * 44f
-            val wob = sin(t * 15f) * 7f * tongue
-            val tw = w * 0.21f
-            val top = lm - 20f
-            val mid = lm + len * 0.55f
-            val tip = lm + len * 1.05f
-            tmp.reset()
-            tmp.moveTo(-tw, top)
-            tmp.lineTo(-tw * 1.05f + wob * 0.4f, mid)
-            tmp.cubicTo(-tw * 1.05f + wob, tip, tw * 1.05f + wob, tip, tw * 1.05f + wob * 0.4f, mid)
-            tmp.lineTo(tw, top)
-            tmp.close()
-            c.drawPath(tmp, pTongue)
-            c.drawPath(tmp, pTongueEdge)
-            tmp.reset()                                         // the line down the middle
-            tmp.moveTo(wob * 0.1f, lm - 2f)
-            tmp.quadTo(wob * 0.5f, lm + len * 0.4f, wob * 0.8f, lm + len * 0.8f)
-            c.drawPath(tmp, pTongueLine)
-            rf.set(-tw * 0.55f + wob * 0.5f, lm + len * 0.12f, -tw * 0.1f + wob * 0.5f, lm + len * 0.4f)
-            c.drawOval(rf, pTongueShine)
+        // tongue out: your drawing, flopping over the lower lip to one side (bleh!)
+        val tongueArt = bTongue
+        if (tongue > 0.03f && tongueArt != null) {
+            val top = lm - w * 0.1f
+            c.save()
+            c.rotate(sin(t * 15f) * 6f * tongue, 0f, top)
+            rf.set(-w * 0.23f * tongue, top, w * 0.46f * tongue, top + w * 0.35f * tongue)
+            c.drawBitmap(tongueArt, null, rf, bp)
+            c.restore()
         }
         c.restore()
     }
