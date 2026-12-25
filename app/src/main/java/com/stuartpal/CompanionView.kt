@@ -155,6 +155,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     // ---- quick wheel (double tap and hold) and lock in place
     var locked = false
+    var transformed = false                 // the Transform button: stays until pressed again
+    private var morph = 0f                  // 0..1 how far into the red look he is
     private var lastTapUp = 0L
     private val singleTap = Runnable { knock() }
     private val openWheel = Runnable {
@@ -866,7 +868,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun startDrag() {
-        if (locked) { touch = T.NONE; return }
         touch = T.DRAG
         onCamera = false
         idleT = 0f
@@ -885,7 +886,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         danceHold = 2f
         val tgt = camTarget()
         val slow = hypot(fvx, fvy) < 1400f * d
-        if (!physics) {                          // inside an app: he stays right where you let go
+        if (!physics || locked) {                // inside an app, or locked: he stays right where you let go
             vx = 0f; vy = 0f
             av = (-thv * 0.6f).coerceIn(-8f, 8f)
             if (tgt != null && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 3.5f) {
@@ -1378,7 +1379,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         val ex = Spec.EYE_CX[fi]
                         val rx = Spec.HOLE_RX[fi]
                         sendHand(reachL, ex - rx * 0.8f + w * 3f, Spec.HY + Spec.HRY * 0.75f, upper = 32f)
-                        sendHand(reachR, ex + rx * 0.95f - w * 3f, Spec.HY + Spec.HRY * 0.65f)
+                        sendHand(reachR, ex + rx * 0.95f - w * 3f, Spec.HY + Spec.HRY * 0.65f, bend = -1f)   // elbow out
                     }
                 }
                 pose(legA, 4f, 1f, 0f, dt); pose(legB, 4f, 1f, 0f, dt)
@@ -1659,6 +1660,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         bananaAmt = lerp(bananaAmt, if ((state == S.BIT && bit == Bit.BANANA && stateT > 0.5f) ||
             (hasBanana && (state == S.IDLE || state == S.WALK || state == S.LOOK || state == S.SIT))) 1f else 0f, min(1f, dt * 10f))
         updateReach(reachL, dt); updateReach(reachR, dt)
+        morph = approach(morph, if (transformed || purpleAntic) 1f else 0f, dt / 0.85f)
         flush = lerp(flush, if (state == S.TANTRUM) 1f else 0f, min(1f, dt * 3f))
         pulse = max(0f, pulse - dt * 4.5f)
         if (state == S.TANTRUM) { shakeX = rnd(-1f, 1f) * 2.2f * d; shakeY = rnd(-1f, 1f) * 1.5f * d } else { shakeX *= 0.5f; shakeY *= 0.5f }
@@ -2387,8 +2389,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.scale(1f - squash * 0.6f, 1f + squash)
         c.translate(-Spec.FW / 2f, -Spec.FH)
         c.translate(0f, shift + sitAmt * 52f)
-        val purpleMix = if (purpleAntic) (stateT / 0.85f).coerceIn(0f, 1f) else 0f
-        bp.colorFilter = if (purpleAntic) redF[(purpleMix * 8f).roundToInt().coerceIn(0, 8)] else tintF[tint]                                    // red in the face when furious, the cool flicker of a screen on the couch
+        bp.colorFilter = tintF[tint]
+        val lidRed = if (morph > 0.01f) redF[(morph * 8f).roundToInt().coerceIn(0, 8)] else tintF[tint]
+        pLid.colorFilter = lidRed; pLidEdge.colorFilter = lidRed      // eyelids match the skin
 
         // far leg, near leg
         drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
@@ -2410,13 +2413,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
         if (farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
-        val wigGrow = (stateT / 0.85f).coerceIn(0f, 1f)
-        if (purpleAntic) drawRedWig(c, fi, psi, wigGrow, behind = true)
+        if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = true)
         c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
         drawEye(c, fi, if (flip) -1f else 1f, ay)
-        c.drawBitmap(body, null, full, bp)
+        drawPart(c, body)
         drawMouth(c, fi)
-        if (purpleAntic) drawRedWig(c, fi, psi, wigGrow, behind = false)
+        if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         c.restore()
@@ -2548,6 +2550,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
         }
         c.drawBitmapMesh(strip, MESH_W, MESH_H, meshV, 0, null, 0, bp)
+        if (morph > 0.01f) {
+            bp.alpha = (255 * morph).toInt()
+            c.drawBitmapMesh(skinOf(strip), MESH_W, MESH_H, meshV, 0, null, 0, bp)
+            bp.alpha = 255
+        }
     }
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
@@ -2592,7 +2599,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.translate(dx, -lift)
         c.scale(1f, sy, 0f, Spec.HIP_Y)
         c.rotate(l.rot(psi, 0f, sd), Spec.AXIS, Spec.HIP_Y)
-        c.drawBitmap(legBmp, null, full, bp)
+        drawPart(c, legBmp)
         c.drawBitmap(shoe, null, full, bp)
         c.restore()
     }
@@ -2670,6 +2677,44 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             0f, 1f - 0.75f * f, 0f, 0f, 0f,
             0f, 0f, 1f - 0.75f * f, 0f, 0f,
             0f, 0f, 0f, 1f, 0f)))
+    }
+
+    // ---- only his skin turns red: goggles, clothes and gloves keep their own colours ---------------------------------------
+    private val redSkin = object : LinkedHashMap<Bitmap, Bitmap>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Bitmap, Bitmap>?) = size > 14    // keep memory small
+    }
+
+    /** A copy of [src] holding just its skin-coloured pixels, already red; everything else is see-through. */
+    private fun skinOf(src: Bitmap): Bitmap = redSkin[src] ?: run {
+        val w = src.width
+        val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val hsv = FloatArray(3)
+        for (i in px.indices) {
+            val col = px[i]
+            val a = col ushr 24
+            if (a == 0) continue
+            android.graphics.Color.colorToHSV(col, hsv)
+            px[i] = if (hsv[0] in 15f..62f && hsv[1] > 0.45f && hsv[2] > 0.2f) {
+                val r = min(255, (((col shr 16) and 0xFF) * 0.8f + 60f).toInt())
+                val g = (((col shr 8) and 0xFF) * 0.25f).toInt()
+                val b = ((col and 0xFF) * 0.25f).toInt()
+                (a shl 24) or (r shl 16) or (g shl 8) or b
+            } else 0
+        }
+        val out = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        redSkin[src] = out
+        out
+    }
+
+    /** A body part, with the red skin faded in on top while he is transformed. */
+    private fun drawPart(c: Canvas, b: Bitmap) {
+        c.drawBitmap(b, null, full, bp)
+        if (morph <= 0.01f) return
+        bp.alpha = (255 * morph).toInt()
+        c.drawBitmap(skinOf(b), null, full, bp)
+        bp.alpha = 255
     }
 
     /** One tuft of fur, fur flowing to the right. Drawn once in a few variants, then reused all over the head. */
@@ -2787,7 +2832,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             }
             c.restore()
         }
-        if (purpleAntic && o > 0.12f) {
+        if ((purpleAntic || transformed) && o > 0.12f) {
             // Uneven little fangs: crooked, playful teeth rather than a second mouth/face.
             c.save()
             c.clipPath(mp)
