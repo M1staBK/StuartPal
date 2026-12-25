@@ -1462,12 +1462,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         pose(armB, 6f, 1f, 0f, dt)
                         if (tt > 2f && tt < 5.2f) sendHand(reachR, Spec.AXIS + 100f - 14f * kn, 200f - 10f * kn, bend = -1f)   // knocking
                         tBob = kn * 2f
-                        if (tt < 2f || tt > 5.2f) {          // real footsteps there and back
-                            val g = sin(tt * PI_F * 2f)
-                            tLA = max(0f, g) * 16f; tLB = max(0f, -g) * 16f
-                            tBob = abs(g) * 8f; tRock = g * 6f
-                            pose(armA, 16f + 14f * g, 1f, 0.4f, dt); pose(armB, 16f - 14f * g, 1f, 0.4f, dt)
-                        }
                     }
                     Bit.SNEEZE -> {
                         if (tt < 1.4f) {
@@ -1656,10 +1650,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val rB = armB.rot(psiArm, 0f, 1f)
         armA.stepLag(rA, dt, acc * 1.5f * cos(rad(rA)))
         armB.stepLag(rB, dt, acc * 1.5f * cos(rad(rB)))
+        if (walkingUp()) {
+            val g = sin(stateT * PI_F * 2f)
+            armA.set(16f + 14f * g, 1f, 0.4f, 1f); armB.set(16f - 14f * g, 1f, 0.4f, 1f)
+            armA.lag = armA.rot(psiArm, 0f, -1f); armA.lagV = 0f
+            armB.lag = armB.rot(psiArm, 0f, 1f); armB.lagV = 0f
+            liftA = max(0f, g) * 16f; liftB = max(0f, -g) * 16f
+            bob = 0f; rock = 0f                     // the whole body waddles together instead
+        }
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
         shift = lerp(shift, tShift, dt * 10f)
         couchAmt = if (state == S.WATCH) min(1f, couchAmt + dt * 1.6f) else max(0f, couchAmt - dt * 2.5f)
-        zoom = lerp(zoom, if (state == S.BIT && bit == Bit.TAPGLASS) approachAt(stateT) else 0f, min(1f, dt * 14f))
+        zoom = if (state == S.BIT && bit == Bit.TAPGLASS) approachAt(stateT) else max(0f, zoom - dt * 3f)
         bananaAmt = lerp(bananaAmt, if ((state == S.BIT && bit == Bit.BANANA && stateT > 0.5f) ||
             (hasBanana && (state == S.IDLE || state == S.WALK || state == S.LOOK || state == S.SIT))) 1f else 0f, min(1f, dt * 10f))
         updateReach(reachL, dt); updateReach(reachR, dt)
@@ -1772,7 +1774,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private val winWatch = (bodyH * 2.0f).toInt()
     private fun desiredWin(): Int = when {
-        zoom > 0.01f -> (bodyH * 3.2f).toInt()                // room for him up close
+        zoom > 0.01f || (state == S.BIT && bit == Bit.TAPGLASS) -> (bodyH * 3.2f).toInt()                // room for him up close
         state == S.WATCH || couchAmt > 0.02f -> winWatch
         physics && !onCamera -> winFull
         else -> winSmall
@@ -2399,11 +2401,14 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (zoom > 0.01f) {
             val faceX = width / 2f + subX
             val faceY = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k
-            walkUp.draw(c, faceX, faceY, bodyH, zoom) { drawHim(it) }
+            val g = if (walkingUp()) sin(stateT * PI_F * 2f) else 0f       // one foot per step
+            walkUp.draw(c, faceX, faceY, bodyH, zoom, g * 4f, abs(g) * bodyH * 0.04f) { drawHim(it) }
         } else drawHim(c)
     }
 
     private val walkUp = WalkUp()
+
+    private fun walkingUp() = state == S.BIT && bit == Bit.TAPGLASS && (stateT < 2f || stateT > 5.2f)
 
     /** How close he is during the knock: four footsteps in, a pause at the screen, then back. */
     private fun approachAt(tt: Float): Float = when {
