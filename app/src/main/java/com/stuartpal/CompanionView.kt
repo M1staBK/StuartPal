@@ -152,6 +152,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     // ---- quick wheel (double tap and hold) and lock in place
     var locked = false
+    /** Where to put a locked Stuart when he is rebuilt (size change, restart). */
+    var startAt: Pair<Float, Float>? = null
+    fun spot() = cx to cy
+
+    private fun buzz(kind: Int) {
+        if (context.getSharedPreferences("pal", Context.MODE_PRIVATE).getBoolean("vibrate", true)) performHapticFeedback(kind)
+    }
     var transformed = false                 // the Transform button: stays until pressed again
     private var morph = 0f                  // 0..1 how far into the red look he is
     private var lastTapUp = 0L
@@ -159,7 +166,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val openWheel = Runnable {
         if (touch == T.HOLD) {
             touch = T.NONE
-            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            buzz(android.view.HapticFeedbackConstants.LONG_PRESS)
             host?.showWheel(cx, cy)
         }
     }
@@ -457,7 +464,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             placed = true
             cx = w * 0.5f; vx = 0f; vy = 0f
             greet = true
-            if (physics) { cy = -bodyH; setState(S.FLY) } else { cy = h * 0.35f; setState(S.PERCH) }
+            if (locked) {                       // a locked Stuart cannot fall, so put him straight where he belongs
+                val at = startAt
+                cx = (at?.first ?: w * 0.5f).coerceIn(halfW, max(halfW, w - halfW))
+                cy = (at?.second ?: (floor - halfH)).coerceIn(halfH, max(halfH, floor - halfH))
+                greet = false
+                setState(if (physics) S.IDLE else S.PERCH)
+            } else if (physics) { cy = -bodyH; setState(S.FLY) } else { cy = h * 0.35f; setState(S.PERCH) }
         } else {
             cx = cx.coerceIn(halfW, max(halfW, w - halfW))
             cy = cy.coerceIn(halfH, max(halfH, (if (physics) floor else h.toFloat()) - halfH))
@@ -529,7 +542,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
-    fun dropIn() { placed = false; onCamera = false; setBounds(screenW, screenH, floorY) }
+    fun dropIn() { startAt = null; placed = false; onCamera = false; setBounds(screenW, screenH, floorY) }
 
     fun start() {
         loadAll()
@@ -2282,7 +2295,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     val force = if (n == 4) 2f else 1f
                     shakeX = 5f * d * force * (if (n % 2 == 0) 1f else -1f); shakeY = 4f * d * force
                     squashV += 1.1f * force
-                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    buzz(android.view.HapticFeedbackConstants.LONG_PRESS)
                 }
                 if (tt > 4.8f && once(2)) say("Papoy?", 1.4f, true)
             }

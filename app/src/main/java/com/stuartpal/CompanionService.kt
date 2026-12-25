@@ -132,6 +132,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         val v = CompanionView(this, prefs.getInt("size", 64).toFloat())
         v.host = this
         v.locked = prefs.getBoolean("locked", false)
+        if (prefs.contains("spotX")) v.startAt = prefs.getFloat("spotX", 0f) to prefs.getFloat("spotY", 0f)
         v.transformed = prefs.getBoolean("transformed", false)
         v.wear(Cosmetics.worn(prefs.getString("cosmetics", null)))
         lp = WindowManager.LayoutParams(
@@ -182,6 +183,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     fun setLocked(on: Boolean) {
         prefs.edit().putBoolean("locked", on).apply()
         view?.locked = on
+        if (on) view?.spot()?.let { prefs.edit().putFloat("spotX", it.first).putFloat("spotY", it.second).apply() }
     }
 
     private fun runWheel(id: String) {
@@ -233,6 +235,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private fun removeOverlay(keepPanel: Boolean = false) {
         closeWheel()
         if (!keepPanel) closeSizePanel()
+        view?.spot()?.let { prefs.edit().putFloat("spotX", it.first).putFloat("spotY", it.second).apply() }
         view?.let {
             it.pause()
             try { wm.removeView(it) } catch (_: Exception) {}

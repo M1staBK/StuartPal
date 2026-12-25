@@ -157,6 +157,15 @@ class MainActivity : Activity() {
         tile(tests, "visit", "Visit icon") { service()?.testAction("visit") }
         tile(tests, "drop", "Drop in") { service()?.dropIn() }
 
+        tile(tests, if (prefs.getBoolean("locked", false)) "unlock" else "lock",
+            if (prefs.getBoolean("locked", false)) "Unlock" else "Lock") { b ->
+            val on = !prefs.getBoolean("locked", false)
+            prefs.edit().putBoolean("locked", on).apply()
+            service()?.setLocked(on)
+            b.text = if (on) "Unlock" else "Lock"
+            b.setCompoundDrawablesWithIntrinsicBounds(null, IconDrawable(if (on) "unlock" else "lock", cobalt, dp(28)), null, null)
+        }
+
         // ---- Wheel ----
         val wheel = column()
         root = wheel
@@ -211,6 +220,7 @@ class MainActivity : Activity() {
         root.addView(sw("Couch and popcorn during videos", "watchAuto", false))
         root.addView(sw("Moods and mischief", "moody", true))
         root.addView(sw("Speech bubbles", "speech", true))
+        root.addView(sw("Vibration", "vibrate", true))
 
         // ---- Setup ----
         val setup = column()
