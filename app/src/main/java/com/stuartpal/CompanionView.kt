@@ -145,7 +145,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         fun layout(x: Int, y: Int, size: Int)
         fun setTouchable(on: Boolean)
         fun showWheel(x: Float, y: Float)
-        fun showWheel(x: Float, y: Float)
     }
     var host: Host? = null
 
