@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         root.addView(button("Test: make him stick his tongue out") { CompanionService.instance?.testTaunt() })
         root.addView(button("Test: make him cry") { CompanionService.instance?.testAction("cry") })
         root.addView(button("Test: make him throw a tantrum") { CompanionService.instance?.testAction("tantrum") })
-        root.addView(button("Test: silly antics (banana, peekaboo, bum wiggle, sneeze...)") { CompanionService.instance?.testAction("silly") })
+        root.addView(button("Test: silly antics (banana, bum wiggle, sneeze...)") { CompanionService.instance?.testAction("silly") })
         for ((title, action) in listOf(
             "Walk" to "walk",
             "Run" to "run",
@@ -87,11 +87,10 @@ class MainActivity : Activity() {
             "Big fall (dizzy)" to "fall",
             "Red transformation" to "purple",
             "Banana" to "bit:0",
-            "Peekaboo" to "bit:1",
-            "Bum wiggle" to "bit:2",
-            "Tap the glass" to "bit:3",
-            "Sneeze" to "bit:4",
-            "Hiccups" to "bit:5",
+            "Bum wiggle" to "bit:1",
+            "Tap the glass" to "bit:2",
+            "Sneeze" to "bit:3",
+            "Hiccups" to "bit:4",
             "Couch: popcorn" to "watch:0",
             "Couch: laugh" to "watch:1",
             "Couch: gasp" to "watch:2",

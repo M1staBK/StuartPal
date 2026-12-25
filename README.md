@@ -65,7 +65,7 @@ then paste the printed numbers into Spec.kt (spec.json is written next to the sp
 - **New moods** (`Mood.SAD/CRYING/FURIOUS/LAUGHING/MUNCHING`): crying (tears streaming, sobbing, rubbing his eye, wailing), tantrums
   (red face, stomping, pounding fists, steam, screen-shake), laughing, chewing. Face previews: `tools/sprite_builder/face_preview.py`.
 - **Personality** (`moody` setting): he cries if nobody touches him for ~5 minutes, throws a tantrum if bonked too often, may cry after
-  a big fall, and messes around now and then: banana (nibbles it, throws the peel), peekaboo, turns his back and wiggles his bottom,
+  a big fall, and messes around now and then: banana (admires, sniffs and keeps it), turns his back and wiggles his bottom,
   knocks on the glass from the inside, sneezes, gets hiccups. Tapping him while he cries comforts him (hearts).
 - **Minion gibberish speech bubbles** (`speech` setting): Bello! Banana! Poopaye! Tulaliloo! Papoy! Kampai! ...
 - **12 dance moves** (was 6): + Y.M.C.A., chicken dance, robot, booty shake (back to you), rock out, noodle flail. The AI picks them by tempo.

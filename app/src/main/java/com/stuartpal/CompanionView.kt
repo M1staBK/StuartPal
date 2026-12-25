@@ -149,7 +149,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     enum class S { IDLE, WALK, RUN, WAVE, LOOK, SIT, SLEEP, WAKE, DRAGGED, FLY, FALLEN, GETUP, FOLLOW, CLIMB, PERCH, SNAP, DANCE, TAUNT, CRY, TANTRUM, WATCH, BIT }
     enum class Mood { HAPPY, CURIOUS, SCARED, DIZZY, SLEEPY, ANGRY, OUCH, SILLY, SAD, CRYING, FURIOUS, LAUGHING, MUNCHING }
-    private enum class Bit { BANANA, PEEKABOO, BUM, TAPGLASS, SNEEZE, HICCUP }
+    private enum class Bit { BANANA, BUM, TAPGLASS, SNEEZE, HICCUP }
     private enum class T { NONE, PENDING, DRAG, FOLLOW }
 
     // ---- size / units --------------------------------------------------------------------------------
@@ -1363,7 +1363,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     if (Spec.HOLE_RX[fi] >= 1f) {                   // fists rubbing the lower edge of his eye
                         val ex = Spec.EYE_CX[fi]
                         val rx = Spec.HOLE_RX[fi]
-                        sendHand(reachL, ex - rx * 0.8f + w * 3f, Spec.HY + Spec.HRY * 0.75f, upper = 43f, lift = 37f)
+                        sendHand(reachL, ex - rx * 0.8f + w * 3f, Spec.HY + Spec.HRY * 0.75f, upper = 32f)
                         sendHand(reachR, ex + rx * 0.95f - w * 3f, Spec.HY + Spec.HRY * 0.65f)
                     }
                 }
@@ -1431,21 +1431,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                             else -> sendHand(reachR, Spec.AXIS, 278f)                                   // hugged to his chest
                         }
                         tRock = if (tt > 4.7f) sin(t * 4f) * 4f else 0f
-                    }
-                    Bit.PEEKABOO -> {
-                        if (tt < 1.8f) {
-                            armsOver = true
-                            pose(armA, 6f, 1f, 0f, dt); pose(armB, 6f, 1f, 0f, dt)
-                            val fi = currentFrame()
-                            val ex = Spec.EYE_CX[fi]
-                            val rx = Spec.HOLE_RX[fi]                   // one open hand over each half of his eye
-                            sendHand(reachL, ex - rx * 0.5f, Spec.HY + 10f, lift = 37f)
-                            sendHand(reachR, ex + rx * 0.5f, Spec.HY + 10f, lift = 37f, inset = 30f)
-                            tRock = sin(tt * 10f) * 3f
-                        } else {
-                            pose(armA, 95f + sin(t * 10f) * 6f, 1f, 0.2f, dt, 20f); pose(armB, 95f - sin(t * 10f) * 6f, 1f, 0.2f, dt, 20f)
-                            tBob = abs(sin(t * 8f)) * 4f
-                        }
                     }
                     Bit.BUM -> {                            // turns his back and wiggles his bottom at you
                         if (tt < 3.6f) {
@@ -1727,7 +1712,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val tt = stateT
             when (bit) {
                 Bit.BANANA -> if (tt > 2.0f && tt < 4.7f) { gTop = 0.45f; gBot = 0.25f; gO = 0f; gS = 1f; gW = 0.85f }   // eyes half shut, sniffing
-                Bit.PEEKABOO -> if (tt >= 1.8f) { gTop = 0f; gBot = 0f; gIris = 1.2f; gS = 1f; gO = 0.75f; gW = 1.2f }
                 Bit.TAPGLASS -> { gTop = 0.05f; gBot = 0.05f; gIris = 1.2f; gS = 0.1f; gO = 0.25f; gW = 0.6f }
                 Bit.SNEEZE -> {
                     if (tt < 1.4f) { gTop = 0.42f; gBot = 0.4f; gS = 0f; gO = 0.35f + tt * 0.3f; gW = 0.9f }
@@ -2126,7 +2110,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         bitFlag = 0; goal = null; danceHold = 2f
         actionDur = when (bit) {
             Bit.BANANA -> 7.4f
-            Bit.PEEKABOO -> 3.8f
             Bit.BUM -> 4.4f
             Bit.TAPGLASS -> 4.6f
             Bit.SNEEZE -> 3.6f
@@ -2198,10 +2181,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 hasBanana = true
                 if (tt > 2.4f && once(2)) say("*sniff sniff*", 1.6f, true)
                 if (tt > 5.0f && once(4)) say("Ba-na-na!", 1.6f, true)
-            }
-            Bit.PEEKABOO -> if (tt > 1.8f && once(1)) {
-                say("Bello!", 1.6f, true)
-                for (i in 0 until 6) { toWin(Spec.AXIS + rnd(-90f, 90f), rnd(40f, 200f)); spawn(P_SPARK, fx, fy, rnd(-90f, 90f) * d, rnd(-90f, 40f) * d, 0.7f, 1f) }
             }
             Bit.BUM -> {
                 if (tt > 0.9f && once(1)) say("Hehe!", 1.6f, true)
