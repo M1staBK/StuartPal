@@ -148,7 +148,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     enum class S { IDLE, WALK, RUN, WAVE, LOOK, SIT, SLEEP, WAKE, DRAGGED, FLY, FALLEN, GETUP, FOLLOW, CLIMB, PERCH, SNAP, DANCE, TAUNT, CRY, TANTRUM, WATCH, BIT }
     enum class Mood { HAPPY, CURIOUS, SCARED, DIZZY, SLEEPY, ANGRY, OUCH, SILLY, SAD, CRYING, FURIOUS, LAUGHING, MUNCHING }
     private enum class Bit { BANANA, BUM, TAPGLASS, SNEEZE, HICCUP }
-    private enum class T { NONE, PENDING, DRAG, FOLLOW, HOLD }
+    private enum class T { NONE, PENDING, DRAG, FOLLOW, HOLD, CARRY }
 
     // ---- quick wheel (double tap and hold) and lock in place
     var locked = false
@@ -201,7 +201,20 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var touchThrough = false
     private var onCamera = false
     /** True when he must not move by himself: inside an app, or sitting on the camera. */
-    private val pinned: Boolean get() = !physics || onCamera || locked
+    private var parked = false                  // carried somewhere on his couch: stays there
+    private val pinned: Boolean get() = !physics || onCamera || locked || (parked && state == S.WATCH)
+    private var grabX = 0f
+    private var grabY = 0f
+    private val carry = Runnable { if (touch == T.PENDING && state == S.WATCH) startCarry() }
+
+    private fun startCarry() {
+        touch = T.CARRY; parked = true; onCamera = false; vx = 0f; vy = 0f
+        grabX = cx - fingerX; grabY = cy - fingerY
+        buzz(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** Only when let go right on the camera; anywhere beside or under it he stays where he is. */
+    private fun onCameraSpot(t: Pair<Float, Float>) = abs(cx - t.first) < bodyH * 0.45f && abs(cy - t.second) < bodyH * 0.4f
 
     // ---- simulation state -------------------------------------------------------------------------------
     private var cx = 0f
@@ -899,7 +912,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (!physics || locked) {                // inside an app, or locked: he stays right where you let go
             vx = 0f; vy = 0f
             av = (-thv * 0.6f).coerceIn(-8f, 8f)
-            if (tgt != null && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 3.5f) {
+            if (tgt != null && onCameraSpot(tgt)) {
                 startSnap(tgt.first, tgt.second)
             } else {
                 setState(S.PERCH)
@@ -907,7 +920,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             return
         }
         // home screen: put him on the camera if he was let go near it (and he stays there) ...
-        if (tgt != null && slow && hypot(cx - tgt.first, cy - tgt.second) < bodyH * 2.6f) {
+        if (tgt != null && slow && onCameraSpot(tgt)) {
             vx = 0f; vy = 0f
             startSnap(tgt.first, tgt.second)
             return
@@ -1046,6 +1059,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun setState(s: S) {
         val prev = state
         state = s; stateT = 0f; brainT = 0.4f
+        if (s != S.WATCH) parked = false
         if (prev == S.DANCE && s != S.DANCE) testStyle = -1      // a forced test move ends with its dance
         if (s != S.FOLLOW) followVx = 0f
         if (s == S.PERCH) brainT = rnd(3f, 6f)
@@ -1848,6 +1862,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         touch = T.HOLD
                         postDelayed(openWheel, 350)
                     } else touch = T.PENDING
+                    if (state == S.WATCH && touch == T.PENDING) postDelayed(carry, 300)
                 } else if (physics && !onCamera && !locked) {
                     touch = T.FOLLOW                 // inside the ring: he runs to your finger
                     followActive = true
@@ -1867,11 +1882,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 lastMoveMs = SystemClock.uptimeMillis()
                 fingerX = rx; fingerY = ry
                 if ((touch == T.PENDING || touch == T.HOLD) && hypot(rx - downX, ry - downY) > 8f * d) {
-                    removeCallbacks(openWheel)
-                    startDrag()
+                    removeCallbacks(openWheel); removeCallbacks(carry)
+                    if (state == S.WATCH) startCarry() else startDrag()      // the couch comes with him
                 }
+                if (touch == T.CARRY) { cx = rx + grabX; cy = ry + grabY }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(carry)
                 when (touch) {
                     T.PENDING -> if (e.actionMasked == MotionEvent.ACTION_UP) {
                         val wheelOn = context.getSharedPreferences("pal", Context.MODE_PRIVATE).getBoolean("wheel", false)

@@ -187,6 +187,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     }
 
     private fun runWheel(id: String) {
+        // anything he has to act out needs him up from the desk first
+        if (rig != null && id !in listOf("lock", "unlock", "gaming", "hide", "size", "red")) toggleGaming()
         when (id) {
             "lock" -> setLocked(true)
             "unlock" -> setLocked(false)
@@ -194,6 +196,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
             "tongue" -> testTaunt()
             "couch" -> watchTogether(!watchManual)
             "drop" -> dropIn()
+            "gaming" -> toggleGaming()
             "red" -> toggleRed()
             "size" -> showSizePanel()
             "hide" -> setActive(false)
@@ -233,23 +236,46 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     }
 
     private var rig: GamingView? = null
+    private var grip: android.view.View? = null
 
-    private fun isGame(pkg: String?): Boolean = try {
-        val info = packageManager.getApplicationInfo(pkg ?: "", 0)
-        @Suppress("DEPRECATION")
-        (info.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
-            info.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0)
-    } catch (_: Exception) { false }
+    private var appPkg: String? = null
+    private var snoozed = false             // desk put away by hand until another app opens
+    private val gameOverlays = setOf("com.samsung.android.game.gametools", "com.samsung.android.game.gos")
+    private val gameMakers = listOf("com.tencent.ig", "com.pubg.", "com.dts.freefire", "com.activision.", "com.supercell.",
+        "com.mojang.", "com.roblox.", "com.mihoyo.", "com.hoyoverse.", "com.king.", "com.ea.game", "com.gameloft.",
+        "com.mobile.legends", "com.kiloo.", "com.innersloth.", "com.epicgames.", "com.netease.", "com.rovio.",
+        "com.outfit7.", "com.playrix.", "com.miniclip.", "com.nianticlabs.", "com.garena.", "com.halfbrick.")
+
+    /** Picked by you, labelled as a game by Android, or from a well known game maker. */
+    private fun isGame(pkg: String?): Boolean {
+        if (pkg == null) return false
+        if (pkg in prefs.getStringSet("gamePkgs", emptySet())!!) return true
+        if (gameMakers.any { pkg.lowercase().startsWith(it) }) return true
+        return try {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            @Suppress("DEPRECATION")
+            (info.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
+                info.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0)
+        } catch (_: Exception) { false }
+    }
+
+    fun toggleGaming() {
+        val on = rig == null
+        snoozed = !on
+        prefs.edit().putBoolean("gamingForce", on).apply()
+        updateGaming()
+    }
 
     /** Swaps the walking buddy for the desk while a game is open (or when switched on by hand). */
     fun updateGaming() {
         val v = view ?: return
-        val want = prefs.getBoolean("gamingForce", false) || (prefs.getBoolean("gamingAuto", true) && isGame(currentPkg))
+        val want = prefs.getBoolean("gamingForce", false) || (!snoozed && prefs.getBoolean("gamingAuto", true) && isGame(appPkg))
         if (want && rig == null) {
             closeWheel()
             val screen = resources.displayMetrics
             val short = minOf(screen.widthPixels, screen.heightPixels)
-            val w = minOf((prefs.getInt("size", 64) * screen.density * 3f).toInt(), (short * 0.6f).toInt())
+            // 2.37 body heights wide makes him exactly as big at the desk as when he is walking around
+            val w = minOf((prefs.getInt("size", 64) * screen.density * 2.371f).toInt(), short)
             val lp = WindowManager.LayoutParams(
                 w, (w * 0.66f).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -261,6 +287,33 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
             val desk = GamingView(this, Cosmetics.worn(prefs.getString("cosmetics", null)).mapNotNull { Cosmetics.make(it) })
             wm.addView(desk, lp)
             rig = desk
+            val gw = (w * 0.34f).toInt()
+            val gp = WindowManager.LayoutParams(
+                gw, (w * 0.5f).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            )
+            gp.gravity = lp.gravity
+            gp.x = (w - gw) / 2
+            var lastUp = 0L
+            val hold = Runnable {
+                val left = prefs.getString("gameSide", "left") == "left"
+                val x = if (left) w / 2f else screen.widthPixels - w / 2f
+                showWheel(x, screen.heightPixels - w * 0.4f)
+            }
+            val patch = android.view.View(this)
+            patch.setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN ->
+                        if (prefs.getBoolean("wheel", false) && e.eventTime - lastUp < 320) handler.postDelayed(hold, 350)
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        handler.removeCallbacks(hold); lastUp = e.eventTime
+                    }
+                }
+                true
+            }
+            wm.addView(patch, gp)
+            grip = patch
             v.pause()
             v.visibility = android.view.View.GONE
         } else if (!want && rig != null) {
@@ -273,6 +326,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
     private fun closeRig() {
         rig?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         rig = null
+        grip?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        grip = null
     }
 
     private fun removeOverlay(keepPanel: Boolean = false) {
@@ -425,7 +480,12 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
                 if (pkg != null && pkg !in ignored) {
                     currentPkg = pkg
                     updateMode()
-                    updateGaming()
+                    // toasts and pop-ups are not apps: only something that can be launched changes what is "open"
+                    if (pkg !in gameOverlays && (pkg in homePkgs || packageManager.getLaunchIntentForPackage(pkg) != null)) {
+                        if (pkg != appPkg) snoozed = false
+                        appPkg = pkg
+                        updateGaming()
+                    }
                     if (pkg in homePkgs) scheduleScan()
                 }
                 updateKeyboard()

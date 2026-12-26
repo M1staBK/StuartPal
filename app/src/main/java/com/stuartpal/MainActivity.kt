@@ -166,10 +166,7 @@ class MainActivity : Activity() {
             b.setCompoundDrawablesWithIntrinsicBounds(null, IconDrawable(if (on) "unlock" else "lock", cobalt, dp(28)), null, null)
         }
 
-        tile(tests, "couch", "Gaming desk") {
-            prefs.edit().putBoolean("gamingForce", !prefs.getBoolean("gamingForce", false)).apply()
-            service()?.updateGaming()
-        }
+        tile(tests, "gaming", "Gaming desk") { service()?.toggleGaming() }
 
         // ---- Wheel ----
         val wheel = column()
@@ -227,6 +224,20 @@ class MainActivity : Activity() {
         root.addView(sw("Speech bubbles", "speech", true))
         root.addView(sw("Vibration", "vibrate", true))
         root.addView(sw("Gaming desk when a game is open", "gamingAuto", true))
+        root.addView(button("Pick my games") {
+            val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+                .distinctBy { it.first }.sortedBy { it.second.lowercase() }
+            val picked = prefs.getStringSet("gamePkgs", emptySet())!!.toMutableSet()
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Which apps are games?")
+                .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), BooleanArray(apps.size) { apps[it].first in picked }) { _, i, on ->
+                    if (on) picked.add(apps[i].first) else picked.remove(apps[i].first)
+                }
+                .setPositiveButton("Save") { _, _ -> prefs.edit().putStringSet("gamePkgs", picked).apply() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        })
         fun sideName() = "Gaming desk corner: " + prefs.getString("gameSide", "left")
         root.addView(button(sideName()) {}.apply {
             setOnClickListener {
