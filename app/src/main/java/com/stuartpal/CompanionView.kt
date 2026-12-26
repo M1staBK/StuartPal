@@ -1903,6 +1903,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                     }
                     T.HOLD -> { removeCallbacks(openWheel); if (e.actionMasked == MotionEvent.ACTION_UP) knock() }
                     T.DRAG -> release()
+                    T.CARRY -> if (!locked) {       // not locked: the couch is pulled to the nearest side
+                        val half = bodyH * 0.62f
+                        watchCx = if (cx < screenW / 2f) half else max(half, screenW - half)
+                        parked = false
+                    }
                     else -> {}
                 }
                 followActive = false
@@ -2374,7 +2379,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun watchBrain(dt: Float) {
-        cx = lerp(cx, watchCx, min(1f, dt * 4f))
+        if (!locked && touch != T.CARRY) cx = lerp(cx, watchCx, min(1f, dt * 4f))     // locked: stays wherever you put him
         if (!watchWanted && stateT > 1.2f) { endWatch(); return }
         chewT += dt
         watchActT += dt
