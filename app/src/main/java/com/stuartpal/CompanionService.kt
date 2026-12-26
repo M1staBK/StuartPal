@@ -232,7 +232,51 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         sizePanel = null
     }
 
+    private var rig: GamingView? = null
+
+    private fun isGame(pkg: String?): Boolean = try {
+        val info = packageManager.getApplicationInfo(pkg ?: "", 0)
+        @Suppress("DEPRECATION")
+        (info.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
+            info.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0)
+    } catch (_: Exception) { false }
+
+    /** Swaps the walking buddy for the desk while a game is open (or when switched on by hand). */
+    fun updateGaming() {
+        val v = view ?: return
+        val want = prefs.getBoolean("gamingForce", false) || (prefs.getBoolean("gamingAuto", true) && isGame(currentPkg))
+        if (want && rig == null) {
+            closeWheel()
+            val screen = resources.displayMetrics
+            val short = minOf(screen.widthPixels, screen.heightPixels)
+            val w = minOf((prefs.getInt("size", 64) * screen.density * 3f).toInt(), (short * 0.6f).toInt())
+            val lp = WindowManager.LayoutParams(
+                w, (w * 0.66f).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            )
+            val side = if (prefs.getString("gameSide", "left") == "left") android.view.Gravity.LEFT else android.view.Gravity.RIGHT
+            lp.gravity = android.view.Gravity.BOTTOM or side
+            val desk = GamingView(this, Cosmetics.worn(prefs.getString("cosmetics", null)).mapNotNull { Cosmetics.make(it) })
+            wm.addView(desk, lp)
+            rig = desk
+            v.pause()
+            v.visibility = android.view.View.GONE
+        } else if (!want && rig != null) {
+            closeRig()
+            v.visibility = android.view.View.VISIBLE
+            v.start()
+        }
+    }
+
+    private fun closeRig() {
+        rig?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        rig = null
+    }
+
     private fun removeOverlay(keepPanel: Boolean = false) {
+        closeRig()
         closeWheel()
         if (!keepPanel) closeSizePanel()
         view?.spot()?.let { prefs.edit().putFloat("spotX", it.first).putFloat("spotY", it.second).apply() }
@@ -268,7 +312,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
         }
     }
 
-    fun rebuild(keepPanel: Boolean = false) { removeOverlay(keepPanel); if (prefs.getBoolean("active", true)) createOverlay() }
+    fun rebuild(keepPanel: Boolean = false) { removeOverlay(keepPanel); if (prefs.getBoolean("active", true)) createOverlay(); updateGaming() }
     fun dress() { view?.wear(Cosmetics.worn(prefs.getString("cosmetics", null))) }
     fun dropIn() { view?.dropIn() }
     fun testTaunt() { view?.taunt() }
@@ -381,6 +425,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
                 if (pkg != null && pkg !in ignored) {
                     currentPkg = pkg
                     updateMode()
+                    updateGaming()
                     if (pkg in homePkgs) scheduleScan()
                 }
                 updateKeyboard()

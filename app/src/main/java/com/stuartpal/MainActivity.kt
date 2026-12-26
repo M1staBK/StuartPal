@@ -166,6 +166,11 @@ class MainActivity : Activity() {
             b.setCompoundDrawablesWithIntrinsicBounds(null, IconDrawable(if (on) "unlock" else "lock", cobalt, dp(28)), null, null)
         }
 
+        tile(tests, "couch", "Gaming desk") {
+            prefs.edit().putBoolean("gamingForce", !prefs.getBoolean("gamingForce", false)).apply()
+            service()?.updateGaming()
+        }
+
         // ---- Wheel ----
         val wheel = column()
         root = wheel
@@ -221,6 +226,14 @@ class MainActivity : Activity() {
         root.addView(sw("Moods and mischief", "moody", true))
         root.addView(sw("Speech bubbles", "speech", true))
         root.addView(sw("Vibration", "vibrate", true))
+        root.addView(sw("Gaming desk when a game is open", "gamingAuto", true))
+        fun sideName() = "Gaming desk corner: " + prefs.getString("gameSide", "left")
+        root.addView(button(sideName()) {}.apply {
+            setOnClickListener {
+                prefs.edit().putString("gameSide", if (prefs.getString("gameSide", "left") == "left") "right" else "left").apply()
+                text = sideName(); service()?.rebuild()
+            }
+        })
 
         // ---- Setup ----
         val setup = column()
