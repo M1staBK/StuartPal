@@ -37,11 +37,23 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
         Canvas(chair).drawBitmap(desk, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) })
     }
 
+    private var fitDesk: Bitmap? = null
+    private var fitChair: Bitmap? = null
+
+    private fun fit(src: Bitmap, scale: Float): Bitmap {
+        val w = max(1, (src.width * scale).roundToInt())
+        val h = max(1, (src.height * scale).roundToInt())
+        var b = src
+        while (b.width >= w * 2) b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+        return Bitmap.createScaledBitmap(b, w, h, true)
+    }
+
     private val art = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val box = RectF()
+    private val whole = RectF()
 
     private var press = 0f
     private var queued = 0
@@ -70,13 +82,92 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
         c.drawPath(path, line)
     }
 
+    private val armArt = load("arm.png")
+    private val k = armArt.width / 648f
+    private val skin = Bitmap.createScaledBitmap(
+        Bitmap.createBitmap(armArt, (287 * k).toInt(), (640 * k).toInt(), (83 * k).toInt(), 1), (83 * k).toInt(), 64, true)
+    private val glove = Bitmap.createBitmap(armArt, (281 * k).toInt(), (813 * k).toInt(), (90 * k).toInt(), (76 * k).toInt())
+    private val tubeV = FloatArray(21 * 4)
+    private val tubeT = FloatArray(21 * 4)
+    private val tubePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        shader = BitmapShader(skin, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    }
+
     private fun arm(c: Canvas, sx: Float, sy: Float, ex: Float, ey: Float, x: Float, y: Float) {
-        path.reset(); path.moveTo(sx, sy); path.quadTo(ex, ey, x, y)
-        stroke(c, 0xFF24150A.toInt(), 46f)
-        stroke(c, 0xFFF2B126.toInt(), 39f)
-        fill.color = 0xFF202127.toInt()
-        c.drawCircle(x, y, 27f, fill)
-        for (i in -1..1) c.drawCircle(x + i * 15f, y - 22f + abs(i) * 5f, 10f, fill)
+        for (i in 0..20) {
+            val u = i / 20f
+            val v = 1f - u
+            val px = v * v * sx + 2f * v * u * ex + u * u * x
+            val py = v * v * sy + 2f * v * u * ey + u * u * y
+            val dx = v * (ex - sx) + u * (x - ex)
+            val dy = v * (ey - sy) + u * (y - ey)
+            val half = (44f - 22f * u) * 0.55f / max(1e-3f, hypot(dx, dy))
+            tubeV[i * 4] = px - dy * half; tubeV[i * 4 + 1] = py + dx * half
+            tubeV[i * 4 + 2] = px + dy * half; tubeV[i * 4 + 3] = py - dx * half
+            tubeT[i * 4] = 0f; tubeT[i * 4 + 1] = u * 63f
+            tubeT[i * 4 + 2] = skin.width - 1f; tubeT[i * 4 + 3] = u * 63f
+        }
+        c.drawVertices(Canvas.VertexMode.TRIANGLE_STRIP, tubeV.size, tubeV, 0, tubeT, 0, null, 0, null, 0, 0, tubePaint)
+        c.save()
+        c.translate(x, y)
+        c.rotate(atan2(y - ey, x - ex) * 57.2958f - 90f)
+        c.scale(0.95f, 0.95f)
+        box.set(-22f, -15f, 22f, 23f)
+        c.drawBitmap(glove, null, box, art)
+        fill.color = 0xFF33343C.toInt()
+        c.drawRoundRect(-17f, -18f, 17f, -8f, 5f, 5f, fill)
+        c.restore()
+    }
+
+    private val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    /** A strip along a centre line. Across it: clear, dark, lit, dark, clear; the clear rims smooth the edges. */
+    private fun ribbon(c: Canvas, colour: Int, n: Int, half: (Float) -> Float, at: (Float) -> Pair<Float, Float>) {
+        val across = floatArrayOf(-1.12f, -0.9f, -0.35f, 0.3f, 0.9f, 1.12f)
+        val light = floatArrayOf(0.6f, 0.65f, 1.5f, 1.05f, 0.6f, 0.6f)
+        val v = FloatArray((n + 1) * 12)
+        val col = IntArray(v.size)
+        for (i in 0..n) {
+            val u = i / n.toFloat()
+            val p = at(u)
+            val a = at(max(0f, u - 0.01f))
+            val b = at(min(1f, u + 0.01f))
+            val dx = b.first - a.first
+            val dy = b.second - a.second
+            val len = max(1e-4f, hypot(dx, dy))
+            for (k in 0..5) {
+                val m = i * 6 + k
+                v[m * 2] = p.first - dy / len * half(u) * across[k]
+                v[m * 2 + 1] = p.second + dx / len * half(u) * across[k]
+                col[m] = Color.argb(if (k == 0 || k == 5) 0 else 255, min(255, (Color.red(colour) * light[k]).toInt()),
+                    min(255, (Color.green(colour) * light[k]).toInt()), min(255, (Color.blue(colour) * light[k]).toInt()))
+            }
+        }
+        val idx = ShortArray(n * 30)
+        var t = 0
+        for (i in 0 until n) for (k in 0 until 5) {
+            val a = i * 6 + k
+            for (q in intArrayOf(a, a + 6, a + 1, a + 1, a + 6, a + 7)) idx[t++] = q.toShort()
+        }
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, v.size, v, 0, null, 0, col, 0, idx, 0, idx.size, meshPaint)
+    }
+
+    /** Over-ear headset around the dome of his head (centre x, y, radius 133), cups seen edge on. */
+    private fun headset(c: Canvas, x: Float, y: Float) {
+        fun arc(r: Float, from: Float, to: Float): (Float) -> Pair<Float, Float> = { u ->
+            val a = from + (to - from) * u
+            (x + cos(a) * r) to (y + sin(a) * r)
+        }
+        ribbon(c, 0xFF23252D.toInt(), 48, { 10f }, arc(140f, 3.14f, 6.283f))
+        ribbon(c, 0xFF454956.toInt(), 32, { u -> 3f + 6f * sin(u * 3.1416f) }, arc(130f, 3.9f, 5.52f))   // head pad
+        for (s in floatArrayOf(-1f, 1f)) {
+            // metal yoke, then cushion against his head, shell outside it
+            ribbon(c, 0xFF8D93A3.toInt(), 8, { 5f }) { u -> (x + s * (140f + 8f * u)) to (y - 4f + 36f * u) }
+            fun pill(half: Float): (Float) -> Float = { u -> half * sqrt(max(0.04f, 1f - (2f * u - 1f).pow(6))) }
+            ribbon(c, 0xFF3A3C46.toInt(), 24, pill(13f)) { u -> (x + s * 137f) to (y - 20f + 92f * u) }
+            ribbon(c, 0xFF1D1F27.toInt(), 24, pill(16f)) { u -> (x + s * 159f) to (y - 14f + 80f * u) }
+            ribbon(c, 0xFF6C7282.toInt(), 16, pill(4f)) { u -> (x + s * 160f) to (y + 6f + 40f * u) }
+        }
     }
 
     /** w: window width. The art is 964 x 736 with 90 spare rows on top for his hat. */
@@ -87,7 +178,10 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
         c.save()
         c.scale(scale, scale)
         c.translate(0f, 90f)
-        c.drawBitmap(desk, 0f, 0f, art)
+        val table = fitDesk ?: fit(desk, scale).also { fitDesk = it }
+        val seat = fitChair ?: fit(chair, scale).also { fitChair = it; body.setHasMipMap(true) }
+        whole.set(0f, 0f, desk.width.toFloat(), desk.height.toFloat())
+        c.drawBitmap(table, null, whole, art)
 
         // hands rest on the keyboard and mouse, and only move when you touch the screen
         arm(c, 400f, 300f + breath, 270f, 310f, hx, 205f - 9f * hit)
@@ -99,15 +193,7 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
         box.set(left, top, left + 648f * unit, top + 1020f * unit)
         c.drawBitmap(body, null, box, art)
 
-        // headset, side on
-        box.set(352f, 55f + breath, 610f, 280f + breath)
-        path.reset(); path.addArc(box, 180f, 180f)
-        stroke(c, 0xFF15161B.toInt(), 22f)
-        stroke(c, 0xFF4A4E5C.toInt(), 11f)
-        for (x in floatArrayOf(352f, 610f)) {
-            fill.color = 0xFF15161B.toInt(); c.drawRoundRect(x - 22f, 125f + breath, x + 22f, 222f + breath, 18f, 18f, fill)
-            fill.color = 0xFF3A3D48.toInt(); c.drawRoundRect(x - 15f, 133f + breath, x + 15f, 214f + breath, 12f, 12f, fill)
-        }
+        headset(c, 481f, 163f + breath)
 
         c.save()
         c.translate(left, top)
@@ -115,7 +201,7 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
         hat(c)
         c.restore()
 
-        c.drawBitmap(chair, 0f, 0f, art)
+        c.drawBitmap(seat, null, whole, art)
         c.restore()
     }
 

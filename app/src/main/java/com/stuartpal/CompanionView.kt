@@ -2008,6 +2008,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     fun wear(ids: Set<String>) {
         wearing = Cosmetics.ALL.map { it.first }.filter { it in ids }.mapNotNull { Cosmetics.make(it) }     // suit under hats
         suited = "suit" in ids
+        stuart3d = null
         partying = "party" in ids
         invalidate()
     }
@@ -2519,13 +2520,29 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             drawCracks(c)
         } else {
             if (state == S.BIT && bit == Bit.LAUGH) {
-                laughBend.draw(c, stateT, width / 2f + subX, height / 2f + subY + bodyH * 0.5f, bodyH) { drawHim(it) }
+                val model = stuart3d ?: Stuart3D(::bodyPixels, suited).also { stuart3d = it }
+                val head = model.draw(c, stateT, width / 2f + subX, height / 2f + subY + bodyH * 0.5f, bodyH * 0.9f)
+                c.save()
+                c.translate(head[0], head[1])
+                c.rotate(head[2])
+                c.scale(head[3] * 2f, head[3] * 2f)          // hats are drawn in half-size sprite units
+                c.translate(-Spec.AXIS, -28f)
+                for (item in wearing) if (item is SantaHat || item is PartyHat) item.draw(c, 0f, 162f, 0f)
+                c.restore()
             } else drawHim(c)
         }
     }
 
     private val walkUp = WalkUp()
-    private val laughBend = LaughBend()
+    private var stuart3d: Stuart3D? = null
+
+    private fun bodyPixels(n: Int): IntArray {
+        val b = context.assets.open("body_$n.png").use { android.graphics.BitmapFactory.decodeStream(it) }!!
+        val px = IntArray(648 * 1020)
+        val full = if (b.width == 648) b else Bitmap.createScaledBitmap(b, 648, 1020, true)
+        full.getPixels(px, 0, 648, 0, 0, 648, 1020)
+        return px
+    }
 
     private fun walkingUp() = state == S.BIT && bit == Bit.TAPGLASS && (stateT < 2f || (stateT >= 5f && stateT < 7f))
 

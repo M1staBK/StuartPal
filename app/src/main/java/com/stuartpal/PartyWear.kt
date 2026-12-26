@@ -52,27 +52,28 @@ internal class WhiteSuit : Wearable {
             val i = r * (cols + 1) + col
             verts[i * 2] = Spec.AXIS + half(y) * sin(th)
             verts[i * 2 + 1] = y
-            val shirt = abs(f) < 0.5f * (1f - (y - 262f) / 100f)          // the open V over a black shirt
-            colors[i] = shade(if (shirt) 0xFF2A2B36.toInt() else 0xFFF6F4EE.toInt(), sin(th), y)
+            fun fold(at: Float, wide: Float) = exp(-wrap(f - at) * wrap(f - at) / (wide * wide))
+            val tuck = 1f - 0.11f * fold(PI.toFloat(), 0.05f) - 0.08f * fold(1.57f, 0.12f) - 0.08f * fold(-1.57f, 0.12f) -
+                0.07f * fold(0f, 0.04f) - 0.05f * max(0f, sin(f * 7f + y * 0.05f)) * max(0f, (y - 370f) / 82f)
+            colors[i] = shade(Color.rgb((246 * tuck).toInt(), (244 * tuck).toInt(), (238 * tuck).toInt()), sin(th), y)
         }
         c.drawVertices(Canvas.VertexMode.TRIANGLES, verts.size, verts, 0, null, 0, colors, 0, indices, 0, indices.size, mesh)
 
+        // the black shirt in the open V
+        shape(c, psi, 0xFF2A2B36.toInt(), -0.48f, 266f, 0f, 272f, 0.48f, 266f, 0f, 366f)
         for (s in floatArrayOf(-1f, 1f)) {
-            // lapels
-            shape(c, psi, 0xFFFFFEFA.toInt(), s * 0.55f, 266f, s * 0.82f, 290f, s * 0.6f, 302f, s * 0.68f, 312f, s * 0.04f, 364f, s * 0.2f, 318f)
-            // pockets and side seams
-            curve(c, psi, s * 0.62f, 378f, s * 1.05f, 376f)
-            curve(c, psi, s * 1.57f, 262f, s * 1.57f, 440f)
-            // white bow tie wings
-            shape(c, psi, Color.WHITE, 0f, 270f, s * 0.34f, 253f, s * 0.36f, 288f, 0f, 278f)
+            shape(c, psi, 0x30000000, s * 0.58f, 268f, s * 0.86f, 294f, s * 0.64f, 306f, s * 0.72f, 318f, s * 0.05f, 372f)
+            shape(c, psi, 0xFFFFFFFF.toInt(), s * 0.52f, 265f, s * 0.8f, 290f, s * 0.6f, 301f, s * 0.68f, 312f, s * 0.02f, 366f, s * 0.22f, 312f)
+            shape(c, psi, 0xFFD9D7D0.toInt(), s * 0.6f, 377f, s * 1.05f, 375f, s * 1.04f, 383f, s * 0.62f, 385f)          // pocket flap
+            shape(c, psi, 0x38000000, 0f, 275f, s * 0.36f, 257f, s * 0.38f, 293f, 0f, 283f)
+            shape(c, psi, 0xFFFFFFFF.toInt(), 0f, 270f, s * 0.34f, 252f, s * 0.36f, 288f, 0f, 278f)
+            shape(c, psi, 0xFFDEDCD6.toInt(), s * 0.04f, 271f, s * 0.2f, 267f, s * 0.2f, 273f, s * 0.04f, 275f)           // bow crease
         }
-        curve(c, psi, PI.toFloat(), 246f, PI.toFloat(), 410f)             // back seam
-        curve(c, psi, PI.toFloat(), 410f, 3.0f, 448f)                     // vent
-        curve(c, psi, 2.5f, 372f, 3.8f, 372f)                             // back half-belt
-        dot(c, psi, 0f, 274f, 8f, 0xFFF0EEE8.toInt())                     // knot
-        for (y in floatArrayOf(312f, 340f)) dot(c, psi, 0f, y, 4f, 0xFFFFC82E.toInt())
+        shape(c, psi, 0xFFDEDCD6.toInt(), 2.55f, 370f, 3.73f, 370f, 3.7f, 382f, 2.58f, 382f)                              // back half-belt
+        dot(c, psi, 0f, 274f, 8f, 0xFFF0EEE8.toInt())
+        for (y in floatArrayOf(312f, 338f)) dot(c, psi, 0f, y, 4f, 0xFFFFC82E.toInt())
         for (y in floatArrayOf(380f, 406f)) dot(c, psi, 0.09f, y, 6.5f, 0xFFFFC82E.toInt())
-        shape(c, psi, 0xFFFFC82E.toInt(), 0.52f, 334f, 0.6f, 318f, 0.67f, 332f, 0.76f, 320f, 0.8f, 334f)
+        shape(c, psi, 0xFFFFC82E.toInt(), 0.52f, 340f, 0.6f, 324f, 0.67f, 338f, 0.76f, 326f, 0.8f, 340f)
     }
 
     private fun sx(f: Float, psi: Float, y: Float) = Spec.AXIS + half(y) * sin(f + psi)
@@ -89,21 +90,8 @@ internal class WhiteSuit : Wearable {
             if (i == 0) path.moveTo(x, p[i + 1]) else path.lineTo(x, p[i + 1])
         }
         path.close()
-        fill.color = shade(colour, sin(p[0] + psi), p[1])
+        fill.color = if (Color.alpha(colour) < 255) colour else shade(colour, sin(p[0] + psi), p[1])
         c.drawPath(path, fill)
-        c.drawPath(path, ink)
-    }
-
-    private fun curve(c: Canvas, psi: Float, f0: Float, y0: Float, f1: Float, y1: Float) {
-        for (i in 0 until 10) {
-            val a = i / 10f
-            val b = (i + 1) / 10f
-            val fa = f0 + (f1 - f0) * a
-            val fb = f0 + (f1 - f0) * b
-            val ya = y0 + (y1 - y0) * a
-            val yb = y0 + (y1 - y0) * b
-            if (cos(fa + psi) > 0.05f && cos(fb + psi) > 0.05f) c.drawLine(sx(fa, psi, ya), ya, sx(fb, psi, yb), yb, ink)
-        }
     }
 
     private fun dot(c: Canvas, psi: Float, f: Float, y: Float, r: Float, colour: Int) {
@@ -112,7 +100,6 @@ internal class WhiteSuit : Wearable {
         fill.color = colour
         box.set(sx(f, psi, y) - r * facing, y - r, sx(f, psi, y) + r * facing, y + r)
         c.drawOval(box, fill)
-        c.drawOval(box, ink)
     }
     private val box = RectF()
 }

@@ -10,7 +10,7 @@ import android.view.View
 /** The window holding the gaming desk. Touches pass straight through it; it only hears that one happened. */
 internal class GamingView(context: Context, private val wearing: List<Wearable>) : View(context) {
     private val scene = GamingScene(context.assets,
-        context.assets.open("body_34.png").use { BitmapFactory.decodeStream(it) },
+        context.assets.open("body_37.png").use { BitmapFactory.decodeStream(it) },
         context.getSharedPreferences("pal", Context.MODE_PRIVATE).getString("deskColor", "Red") ?: "Red")
     private var last = 0L
 
