@@ -175,6 +175,8 @@ class MainActivity : Activity() {
             b.text = followName()
         }
 
+        tile(tests, "party", "Party horn") { model.blowHorn(); service()?.blowHorn() }
+
         // ---- Wheel ----
         val wheel = column()
         root = wheel
@@ -204,8 +206,12 @@ class MainActivity : Activity() {
         val worn = Cosmetics.worn(prefs.getString("cosmetics", null)).toMutableSet()
         model.wear(worn)
         for ((id, name) in Cosmetics.ALL) tile(wardrobe, id, name) { b ->
-            if (!worn.remove(id)) worn.add(id)
-            b.alpha = if (id in worn) 1f else 0.35f
+            if (!worn.remove(id)) {
+                worn.add(id)
+                if (id == "santa") worn.remove("party")          // one hat at a time
+                if (id == "party") worn.remove("santa")
+            }
+            for (i in 0 until wardrobe.childCount) wardrobe.getChildAt(i).alpha = if (Cosmetics.ALL[i].first in worn) 1f else 0.35f
             prefs.edit().putString("cosmetics", worn.joinToString(",")).apply()
             model.wear(worn); service()?.dress()
         }.alpha = if (id in worn) 1f else 0.35f

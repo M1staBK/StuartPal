@@ -81,6 +81,8 @@ object Icons {
             "gaming" -> { c.drawRoundRect(3f, 4f, 21f, 15f, 2f, 2f, line); l(2f, 19f, 22f, 19f); l(5f, 19f, 5f, 23f); l(19f, 19f, 19f, 23f); l(12f, 15f, 12f, 19f) }
             "laugh" -> { c.drawCircle(12f, 12f, 10f, line); l(7f, 9f, 9f, 8f, 11f, 10f); l(13f, 10f, 15f, 8f, 17f, 9f); c.drawArc(7f, 9f, 17f, 19f, 0f, 180f, true, fill) }
             "follow" -> { l(9f, 12f, 9f, 3f); l(9f, 3f, 12f, 3f, 12f, 11f, 18f, 13f, 17f, 21f, 9f, 21f, 4f, 14f, 6f, 13f, 9f, 16f, 9f, 12f) }
+            "suit" -> { l(8f, 3f, 3f, 7f, 3f, 21f, 21f, 21f, 21f, 7f, 16f, 3f); l(8f, 3f, 12f, 14f, 16f, 3f); l(9f, 6f, 15f, 10f, 15f, 6f, 9f, 10f, 9f, 6f) }
+            "party" -> { l(12f, 4f, 5f, 21f, 19f, 21f, 12f, 4f); l(9f, 12f, 15f, 14f); l(7f, 17f, 16f, 19f); c.drawCircle(12f, 3f, 2f, fill) }
             "hide" -> { val p = Path().apply { moveTo(3f, 12f); cubicTo(7f, 5f, 17f, 5f, 21f, 12f); cubicTo(17f, 19f, 7f, 19f, 3f, 12f) }; c.drawPath(p, line); c.drawCircle(12f, 12f, 3f, line); l(4f, 20f, 20f, 4f) }
         }
         c.restore()

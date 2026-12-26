@@ -371,6 +371,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
 
     fun rebuild(keepPanel: Boolean = false) { removeOverlay(keepPanel); if (prefs.getBoolean("active", true)) createOverlay(); updateGaming() }
     fun dress() { view?.wear(Cosmetics.worn(prefs.getString("cosmetics", null))) }
+    fun blowHorn() { view?.blowHorn() }
     fun dropIn() { view?.dropIn() }
     fun testTaunt() { view?.taunt() }
     fun testDance(style: Int = -1) { view?.testStyle = style; forceDanceUntil = SystemClock.uptimeMillis() + 15_000L }

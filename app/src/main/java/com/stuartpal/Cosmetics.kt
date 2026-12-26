@@ -12,12 +12,14 @@ internal interface Wearable {
 
 /** Every cosmetic. To add one: write a Wearable, then add a line to ALL and one to make(). */
 object Cosmetics {
-    val ALL = listOf("santa" to "Santa hat")
+    val ALL = listOf("suit" to "White suit", "santa" to "Santa hat", "party" to "Party hat")
 
     fun worn(saved: String?): Set<String> = (saved ?: "").split(',').filter { id -> ALL.any { it.first == id } }.toSet()
 
     internal fun make(id: String): Wearable? = when (id) {
         "santa" -> SantaHat()
+        "suit" -> WhiteSuit()
+        "party" -> PartyHat()
         else -> null
     }
 }

@@ -1804,6 +1804,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         mouthO = lerp(mouthO, gO, dt * (if (dancing) 22f else 12f))
         mouthW = lerp(mouthW, gW, dt * 12f)
         tongue = lerp(tongue, gT, dt * 14f)
+        hornStep(dt)
+        if (hornT > 0f) { gTop = 0.56f; gBot = 0.53f; gO = 0.06f; gW = 0.4f; gT = 0f }     // eyes shut while he blows
         tongueMesh.update(dt, gT)
     }
 
@@ -1957,9 +1959,56 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val pTongue = paint(0xFFD94444.toInt())
     private val tongueMesh = TongueMesh()
     private var wearing: List<Wearable> = emptyList()
+    private var suited = false
+    private var partying = false
+    private var armWhite: Bitmap? = null
+    private var legWhite: Bitmap? = null
+
+    // the party horn: now and then he blows it with his eyes squeezed shut
+    private var hornT = 0f
+    private var hornNext = 6f
+    private val pHorn = paint(0xFFEC3E78.toInt())
+    private val pHornTip = paint(0xFFFFC82E.toInt())
+
+    fun blowHorn() { if (partying) hornT = 1.8f }
+
+    private fun hornStep(dt: Float) {
+        if (!partying) { hornT = 0f; return }
+        if (hornT > 0f) hornT -= dt
+        else if (state == S.IDLE || state == S.PERCH || state == S.SIT) {
+            hornNext -= dt
+            if (hornNext <= 0f) { hornT = 1.8f; hornNext = rnd(7f, 13f) }
+        }
+    }
+
+    private fun drawHorn(c: Canvas, fi: Int, psi: Float) {
+        if (hornT <= 0f || Spec.MOUTH_SC[fi] < 0.3f) return
+        val out = 26f + 78f * max(0f, sin((1.8f - hornT) / 0.9f * PI_F))       // rolls out twice
+        val side = if (sin(psi) < -0.1f) -1f else 1f
+        val x = Spec.MOUTH_CX[fi]
+        val y = Spec.MOUTH_Y + 4f
+        pHorn.style = Paint.Style.STROKE; pHorn.strokeWidth = 14f; pHorn.strokeCap = Paint.Cap.ROUND
+        c.drawLine(x, y, x + side * out, y - 8f, pHorn)
+        c.drawCircle(x + side * out, y - 8f, 12f, pHornTip)
+    }
+
+    /** The same art with its colour taken out and lifted to white, so sleeves keep their shading. */
+    private fun whitened(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val row = floatArrayOf(0.17f, 0.56f, 0.06f, 0f, 112f)
+        val m = FloatArray(20)
+        for (r in 0..2) row.copyInto(m, r * 5)
+        m[18] = 1f
+        Canvas(out).drawBitmap(src, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(m)
+        })
+        return out
+    }
 
     fun wear(ids: Set<String>) {
-        wearing = ids.mapNotNull { Cosmetics.make(it) }
+        wearing = Cosmetics.ALL.map { it.first }.filter { it in ids }.mapNotNull { Cosmetics.make(it) }     // suit under hats
+        suited = "suit" in ids
+        partying = "party" in ids
         invalidate()
     }
 
@@ -2596,6 +2645,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         drawMouth(c, fi)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
+        drawHorn(c, fi, psi)
         if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         c.restore()
@@ -2732,7 +2782,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** Every arm in every animation is drawn here: rooted inside the body, round at the elbow, glove on the wrist. */
     private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float) {
-        val tex = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
+        val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
+        val tex = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
         val glove = gloveBmp ?: run {
             val k = arm.width / 648f
             Bitmap.createBitmap(arm, (281 * k).toInt(), (813 * k).toInt(), (90 * k).toInt(), (76 * k).toInt())
@@ -2848,7 +2899,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun drawLeg(c: Canvas, l: Limb, sd: Float, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
-        val tex = legTex ?: crossSection(legBmp, 272, 890, 105).also { legTex = it }
+        val denim = legTex ?: crossSection(legBmp, 272, 890, 105).also { legTex = it }
+        val tex = if (suited) legWhite ?: whitened(denim).also { legWhite = it } else denim
         val sy = 1f - 0.6f * sitAmt
         val turn = l.rot(psi, 0f, sd)
         val a = rad(turn)
