@@ -1303,7 +1303,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 r.ang = goal; r.dist = d; r.upper = r.wantUpper; r.lift = r.wantLift; r.bend = r.wantBend
                 r.inset = r.wantInset; r.palm = r.wantPalm
             } else {
-                val k = min(1f, dt * (if (state == S.BIT && bit == Bit.TAPGLASS) 30f else 9f))
+                val k = min(1f, dt * (if (state == S.BIT && (bit == Bit.TAPGLASS || bit == Bit.LAUGH)) 40f else 9f))
                 r.ang += wrapRad(goal - r.ang) * k
                 r.dist = lerp(r.dist, d, k)
                 r.upper = lerp(r.upper, r.wantUpper, k)
@@ -1489,17 +1489,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         pose(armB, 6f, 1f, 0f, dt)
                         if (tt >= 2.2f && tt < 4.3f) tRock = -3f * knockPush(tt)
                     }
-                    Bit.LAUGH -> {                          // doubles over, flings an arm up, doubles over again
+                    Bit.LAUGH -> {                          // hands follow the same beats as the spine
                         armsOver = true
-                        val throwing = tt > 1.8f && tt < 2.9f
-                        if (throwing) {
-                            sendHand(reachL, Spec.AXIS - 45f, 300f)
-                            pose(armB, 162f + 20f * sin(tt * 15f), 1f, 0.3f, dt)
-                        } else if (tt > 0.5f) {             // holding his belly
-                            sendHand(reachL, Spec.AXIS - 42f, 298f + 8f * sin(tt * 17f))
-                            sendHand(reachR, Spec.AXIS + 42f, 298f - 8f * sin(tt * 17f), bend = -1f)
+                        // arms stay relaxed until it gets too funny; then left pats the belly, right slams the air
+                        if (tt > 0.6f && tt < 4.05f) {
+                            val pat = max(0f, sin(tt * 19f))
+                            sendHand(reachL, Spec.AXIS - 58f + 14f * pat, 318f - 8f * pat)
+                            val at = slamAt(tt)
+                            sendHand(reachR, Spec.AXIS + at.first, at.second, bend = -1f, palm = 1f)
+                            for ((n, hit) in floatArrayOf(1.4f, 2.0f, 3.3f, 3.85f).withIndex())
+                                if (tt >= hit && once(2 shl n)) squashV += 0.9f          // the whole body jolts
                         }
-                        tRock = sin(tt * 7f) * (if (throwing) 5f else 10f)
+                        tRock = 0f                    // the spine does the swaying
                         tBob = abs(sin(tt * 13f)) * 7f
                         if (once(1)) say("HAHAHA!", 2.2f, true)
                     }
@@ -1820,6 +1821,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private val winWatch = (bodyH * 2.0f).toInt()
     private fun desiredWin(): Int = when {
+        state == S.BIT && bit == Bit.LAUGH -> winWatch         // room to throw himself about
         zoom > 0.01f || (state == S.BIT && bit == Bit.TAPGLASS) -> min((bodyH * 3.2f).toInt(), max(screenW, winSmall))   // never wider than the screen                // room for him up close
         state == S.WATCH || couchAmt > 0.02f -> winWatch
         physics && !onCamera && followOn -> winFull          // no ring when off, so taps beside him go through
@@ -2467,18 +2469,14 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             walkUp.draw(c, faceX, faceY, bodyH, zoom, g * 4f * dir, abs(g) * bodyH * 0.04f) { drawHim(it) }
             drawCracks(c)
         } else {
-            val fold = if (state == S.BIT && bit == Bit.LAUGH)
-                max(0f, sin((stateT - 0.6f) / 1.2f * PI_F)) * (if (stateT < 1.8f) 1f else 0f) +
-                    max(0f, sin((stateT - 2.9f) / 1.4f * PI_F)) * (if (stateT >= 2.9f) 1f else 0f)
-            else 0f
-            c.save()
-            c.scale(1f, 1f - 0.18f * fold, width / 2f, height / 2f + subY + bodyH * 0.5f)     // feet stay put
-            drawHim(c)
-            c.restore()
+            if (state == S.BIT && bit == Bit.LAUGH) {
+                laughBend.draw(c, stateT, width / 2f + subX, height / 2f + subY + bodyH * 0.5f, bodyH) { drawHim(it) }
+            } else drawHim(c)
         }
     }
 
     private val walkUp = WalkUp()
+    private val laughBend = LaughBend()
 
     private fun walkingUp() = state == S.BIT && bit == Bit.TAPGLASS && (stateT < 2f || (stateT >= 5f && stateT < 7f))
 
@@ -2502,14 +2500,35 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private fun drawCracks(c: Canvas) {
         if (hits == 0 || state != S.BIT || bit != Bit.TAPGLASS) return
-        val grow = 1f + 1.3f * zoom
+        val grow = 2.3f             // where the glass was when he hit it: cracks stay there as he walks away
         val alpha = ((6.6f - stateT) / 1.2f).coerceIn(0f, 1f)        // heals as he backs away
         for (i in 0 until hits) {
             val x = width / 2f + subX + (knockHit[0] - Spec.AXIS + (i - 1.5f) * 9f) * k * grow
-            val y = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k + zoom * bodyH * 0.2f + (knockHit[1] + (i % 2) * 12f - Spec.HY) * k * grow
+            val y = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k + bodyH * 0.2f + (knockHit[1] + (i % 2) * 12f - Spec.HY) * k * grow
             cracks.draw(c, x, y, bodyH * (0.35f + 0.1f * i), 31 + i, alpha)
         }
     }
+
+    /** The slamming hand: time, x from his middle, y. Slow wind up, fast whip down, a little rebound. */
+    private val slamKeys = arrayOf(
+        floatArrayOf(0.6f, 112f, 290f), floatArrayOf(1.2f, 120f, 40f), floatArrayOf(1.4f, 138f, 385f),
+        floatArrayOf(1.5f, 138f, 350f), floatArrayOf(1.82f, 115f, 35f), floatArrayOf(2.0f, 138f, 390f),
+        floatArrayOf(2.14f, 136f, 345f), floatArrayOf(2.45f, 105f, 10f), floatArrayOf(2.65f, 160f, 45f),
+        floatArrayOf(2.85f, 80f, 15f), floatArrayOf(3.08f, 125f, 0f), floatArrayOf(3.3f, 142f, 395f),
+        floatArrayOf(3.42f, 138f, 350f), floatArrayOf(3.66f, 115f, 60f), floatArrayOf(3.85f, 140f, 385f),
+        floatArrayOf(4.05f, 112f, 300f))
+
+    private fun slamAt(tt: Float): Pair<Float, Float> {
+        var i = 0
+        while (i < slamKeys.size - 2 && tt > slamKeys[i + 1][0]) i++
+        val a = slamKeys[i]
+        val b = slamKeys[i + 1]
+        val u = ((tt - a[0]) / (b[0] - a[0])).coerceIn(0f, 1f)
+        val e = if (b[2] - a[2] > 200f) u * u * u else smoothStep(u)      // downward slams accelerate
+        return lerp(a[1], b[1], e) to lerp(a[2], b[2], e)
+    }
+
+    private fun smoothStep(v: Float): Float { val t = v.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
     private fun drawHim(c: Canvas) {
         val m = effMood()

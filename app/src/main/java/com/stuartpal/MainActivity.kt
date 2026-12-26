@@ -210,6 +210,21 @@ class MainActivity : Activity() {
             model.wear(worn); service()?.dress()
         }.alpha = if (id in worn) 1f else 0.35f
 
+        fun deskName() = "Gaming desk colour: " + prefs.getString("deskColor", "Red")
+        style.addView(button(deskName()) {}.apply {
+            setOnClickListener {
+                val names = DeskColors.ALL.toTypedArray()
+                val label = this
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Desk and chair colour")
+                    .setItems(names) { _, i ->
+                        prefs.edit().putString("deskColor", names[i]).apply()
+                        label.text = deskName(); service()?.rebuild()
+                    }
+                    .show()
+            }
+        })
+
         // ---- Behaviour ----
         val behave = column()
         root = behave

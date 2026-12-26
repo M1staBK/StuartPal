@@ -277,9 +277,9 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
             val screen = resources.displayMetrics
             val short = minOf(screen.widthPixels, screen.heightPixels)
             // 2.37 body heights wide makes him exactly as big at the desk as when he is walking around
-            val w = minOf((prefs.getInt("size", 64) * screen.density * 2.371f).toInt(), short)
+            val w = minOf((prefs.getInt("size", 64) * screen.density * 1.65f).toInt(), short)
             val lp = WindowManager.LayoutParams(
-                w, (w * 0.66f).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                w, (w * GamingScene.ART_H / GamingScene.ART_W).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
@@ -289,9 +289,9 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
             val desk = GamingView(this, Cosmetics.worn(prefs.getString("cosmetics", null)).mapNotNull { Cosmetics.make(it) })
             wm.addView(desk, lp)
             rig = desk
-            val gw = (w * 0.34f).toInt()
+            val gw = (w * 0.36f).toInt()
             val gp = WindowManager.LayoutParams(
-                gw, (w * 0.5f).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                gw, (w * 0.75f).toInt(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             )

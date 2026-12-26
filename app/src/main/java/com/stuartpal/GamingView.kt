@@ -9,7 +9,9 @@ import android.view.View
 
 /** The window holding the gaming desk. Touches pass straight through it; it only hears that one happened. */
 internal class GamingView(context: Context, private val wearing: List<Wearable>) : View(context) {
-    private val scene = GamingScene(context.assets.open("body_34.png").use { BitmapFactory.decodeStream(it) })
+    private val scene = GamingScene(context.assets,
+        context.assets.open("body_34.png").use { BitmapFactory.decodeStream(it) },
+        context.getSharedPreferences("pal", Context.MODE_PRIVATE).getString("deskColor", "Red") ?: "Red")
     private var last = 0L
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -24,7 +26,7 @@ internal class GamingView(context: Context, private val wearing: List<Wearable>)
         val dt = if (last == 0L) 0f else ((now - last) / 1000f).coerceAtMost(0.05f)
         last = now
         scene.update(dt)
-        scene.draw(c, width.toFloat(), height.toFloat()) { canvas ->
+        scene.draw(c, width.toFloat()) { canvas ->
             for (item in wearing) item.draw(canvas, 3.14159f, 162f, 0f)
         }
         // full speed while he is clicking, a slow tick for breathing otherwise
