@@ -168,6 +168,13 @@ class MainActivity : Activity() {
 
         tile(tests, "gaming", "Gaming desk") { service()?.toggleGaming() }
 
+        tile(tests, "laugh", "Laugh") { model.demo("bit:5"); service()?.testAction("bit:5") }
+        fun followName() = if (prefs.getBoolean("follow", true)) "Follow: on" else "Follow: off"
+        tile(tests, "follow", followName()) { b ->
+            prefs.edit().putBoolean("follow", !prefs.getBoolean("follow", true)).apply()
+            b.text = followName()
+        }
+
         // ---- Wheel ----
         val wheel = column()
         root = wheel

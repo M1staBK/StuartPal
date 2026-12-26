@@ -26,7 +26,8 @@ object QuickActions {
         "yawn" to "Stretch", "banana" to "Banana", "tongue" to "Tongue", "cry" to "Cry",
         "tantrum" to "Tantrum", "couch" to "Couch", "drop" to "Drop in", "hide" to "Hide",
         "red" to "Red mode", "size" to "Size",
-        "gaming" to "Gaming desk")
+        "gaming" to "Gaming desk",
+        "laugh" to "Laugh", "follow" to "Follow finger")
 
     fun chosen(saved: String?): List<String> =
         (saved ?: DEFAULT).split(',').filter { id -> ALL.any { it.first == id } }.take(MAX_SLOTS)
@@ -78,6 +79,8 @@ object Icons {
             "fall" -> { c.drawCircle(6f, 17f, 2.5f, fill); l(9f, 18f, 15f, 17f, 21f, 20f); l(12f, 17f, 14f, 12f); l(5f, 7f, 8f, 10f); l(11f, 4f, 11f, 8f); l(18f, 6f, 16f, 9f) }
             "santa" -> { l(4f, 17f, 9f, 7f, 14f, 5f, 19f, 9f); l(14f, 9f, 16f, 17f); c.drawRoundRect(3f, 17f, 18f, 21f, 2f, 2f, line); c.drawCircle(19.5f, 11f, 2.2f, fill) }
             "gaming" -> { c.drawRoundRect(3f, 4f, 21f, 15f, 2f, 2f, line); l(2f, 19f, 22f, 19f); l(5f, 19f, 5f, 23f); l(19f, 19f, 19f, 23f); l(12f, 15f, 12f, 19f) }
+            "laugh" -> { c.drawCircle(12f, 12f, 10f, line); l(7f, 9f, 9f, 8f, 11f, 10f); l(13f, 10f, 15f, 8f, 17f, 9f); c.drawArc(7f, 9f, 17f, 19f, 0f, 180f, true, fill) }
+            "follow" -> { l(9f, 12f, 9f, 3f); l(9f, 3f, 12f, 3f, 12f, 11f, 18f, 13f, 17f, 21f, 9f, 21f, 4f, 14f, 6f, 13f, 9f, 16f, 9f, 12f) }
             "hide" -> { val p = Path().apply { moveTo(3f, 12f); cubicTo(7f, 5f, 17f, 5f, 21f, 12f); cubicTo(17f, 19f, 7f, 19f, 3f, 12f) }; c.drawPath(p, line); c.drawCircle(12f, 12f, 3f, line); l(4f, 20f, 20f, 4f) }
         }
         c.restore()

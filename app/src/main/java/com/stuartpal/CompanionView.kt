@@ -147,7 +147,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     enum class S { IDLE, WALK, RUN, WAVE, LOOK, SIT, SLEEP, WAKE, DRAGGED, FLY, FALLEN, GETUP, FOLLOW, CLIMB, PERCH, SNAP, DANCE, TAUNT, CRY, TANTRUM, WATCH, BIT }
     enum class Mood { HAPPY, CURIOUS, SCARED, DIZZY, SLEEPY, ANGRY, OUCH, SILLY, SAD, CRYING, FURIOUS, LAUGHING, MUNCHING }
-    private enum class Bit { BANANA, BUM, TAPGLASS, SNEEZE, HICCUP }
+    private enum class Bit { BANANA, BUM, TAPGLASS, SNEEZE, HICCUP, LAUGH }
     private enum class T { NONE, PENDING, DRAG, FOLLOW, HOLD, CARRY }
 
     // ---- quick wheel (double tap and hold) and lock in place
@@ -155,6 +155,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     /** Where to put a locked Stuart when he is rebuilt (size change, restart). */
     var startAt: Pair<Float, Float>? = null
     fun spot() = cx to cy
+    private val followOn get() = context.getSharedPreferences("pal", Context.MODE_PRIVATE).getBoolean("follow", true)
 
     private fun buzz(kind: Int) {
         if (context.getSharedPreferences("pal", Context.MODE_PRIVATE).getBoolean("vibrate", true)) performHapticFeedback(kind)
@@ -1486,19 +1487,21 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         armsOver = true
                         pose(armA, 6f, 1f, 0f, dt)
                         pose(armB, 6f, 1f, 0f, dt)
-                        if (tt >= 2f && tt < 4.2f) {          // wind right up, then slam; both fists for the last one
-                            val q = ((tt - 2.2f) / 0.5f).coerceAtLeast(0f)
-                            val i = q.toInt()
-                            val down = q - i >= 0.6f
-                            val x = if (down) 80f else 170f
-                            val y = if (down) 205f else 100f
-                            if (i % 2 == 0 || i >= 3) sendHand(reachR, Spec.AXIS + x, y, bend = -1f)
-                            if (i % 2 == 1 || i >= 3) sendHand(reachL, Spec.AXIS - x, y)
-                            tRock = if (down) 0f else if (i % 2 == 0) 7f else -7f
-                        } else if (tt >= 4.2f && tt < 5f) {   // face and palms squashed on the glass
-                            sendHand(reachR, Spec.AXIS + 105f, 185f, bend = -1f, palm = 1f)
-                            sendHand(reachL, Spec.AXIS - 105f, 185f, palm = 1f)
+                        if (tt >= 2.2f && tt < 4.3f) tRock = -3f * knockPush(tt)
+                    }
+                    Bit.LAUGH -> {                          // doubles over, flings an arm up, doubles over again
+                        armsOver = true
+                        val throwing = tt > 1.8f && tt < 2.9f
+                        if (throwing) {
+                            sendHand(reachL, Spec.AXIS - 45f, 300f)
+                            pose(armB, 162f + 20f * sin(tt * 15f), 1f, 0.3f, dt)
+                        } else if (tt > 0.5f) {             // holding his belly
+                            sendHand(reachL, Spec.AXIS - 42f, 298f + 8f * sin(tt * 17f))
+                            sendHand(reachR, Spec.AXIS + 42f, 298f - 8f * sin(tt * 17f), bend = -1f)
                         }
+                        tRock = sin(tt * 7f) * (if (throwing) 5f else 10f)
+                        tBob = abs(sin(tt * 13f)) * 7f
+                        if (once(1)) say("HAHAHA!", 2.2f, true)
                     }
                     Bit.SNEEZE -> {
                         if (tt < 1.4f) {
@@ -1775,13 +1778,14 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val tt = stateT
             when (bit) {
                 Bit.BANANA -> if (tt > 2.0f && tt < 4.7f) { gTop = 0.45f; gBot = 0.25f; gO = 0f; gS = 1f; gW = 0.85f }   // eyes half shut, sniffing
-                Bit.TAPGLASS -> { gTop = 0.05f; gBot = 0.05f; gIris = 1.2f; gS = 0.1f; gO = 0.25f; gW = 0.6f }
+                Bit.TAPGLASS -> { gTop = 0.05f; gBot = 0.05f; gIris = 1.2f; gS = 0.1f; gO = 0.2f + 0.75f * max(0f, knockPush(tt)); gW = 0.75f }
                 Bit.SNEEZE -> {
                     if (tt < 1.4f) { gTop = 0.42f; gBot = 0.4f; gS = 0f; gO = 0.35f + tt * 0.3f; gW = 0.9f }
                     else if (tt < 2.2f) { gTop = 0.55f; gBot = 0.5f; gS = -0.3f; gO = 1f; gW = 1.3f }
                 }
                 Bit.HICCUP -> { gTop = 0.1f; gBot = 0.1f; gS = 0.2f; gO = 0.2f + pulse * 0.6f; gW = 0.8f }
                 Bit.BUM -> if (tt >= 3.6f) { gS = 1f; gO = 0.5f; gW = 1.1f }
+                Bit.LAUGH -> { gTop = 0.55f; gBot = 0.52f; gS = 1f; gO = 0.85f + 0.15f * sin(t * 17f); gW = 1.05f; gT = 0f }
             }
         }
         if (state == S.BIT && (bit == Bit.BANANA || bit == Bit.SNEEZE || bit == Bit.TAPGLASS)) gT = 0f    // no tongue for these
@@ -1818,7 +1822,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun desiredWin(): Int = when {
         zoom > 0.01f || (state == S.BIT && bit == Bit.TAPGLASS) -> min((bodyH * 3.2f).toInt(), max(screenW, winSmall))   // never wider than the screen                // room for him up close
         state == S.WATCH || couchAmt > 0.02f -> winWatch
-        physics && !onCamera -> winFull
+        physics && !onCamera && followOn -> winFull          // no ring when off, so taps beside him go through
         else -> winSmall
     }
 
@@ -1863,7 +1867,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                         postDelayed(openWheel, 350)
                     } else touch = T.PENDING
                     if (state == S.WATCH && touch == T.PENDING) postDelayed(carry, 300)
-                } else if (physics && !onCamera && !locked) {
+                } else if (physics && !onCamera && !locked && followOn) {
                     touch = T.FOLLOW                 // inside the ring: he runs to your finger
                     followActive = true
                     goal = null
@@ -2229,6 +2233,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             Bit.BANANA -> 7.4f
             Bit.BUM -> 4.4f
             Bit.TAPGLASS -> 7.3f
+            Bit.LAUGH -> 4.4f
             Bit.SNEEZE -> 3.6f
             Bit.HICCUP -> 4f
         }
@@ -2293,6 +2298,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun bitScript() {
         val tt = stateT
         when (bit) {
+            Bit.LAUGH -> {}                 // its bubble comes with the pose
             Bit.BANANA -> {
                 if (tt > 0.5f && once(1)) say("Banana!", 1.6f, true)
                 hasBanana = true
@@ -2309,6 +2315,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 if (tt >= 2.5f && n in 1..4 && n > bitFlag / 16) {
                     bitFlag = n * 16 or (bitFlag and 15)
                     hits = n
+                    if (knockX != 0f) { knockHit[0] = knockX; knockHit[1] = knockY }
+                    else { knockHit[0] = Spec.AXIS - 150f; knockHit[1] = Spec.HY + 40f }
                     val force = if (n == 4) 2f else 1f
                     shakeX = 5f * d * force * (if (n % 2 == 0) 1f else -1f); shakeY = 4f * d * force
                     squashV += 1.1f * force
@@ -2453,7 +2461,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val dir = if (stateT < 3f) 1f else -1f
             walkUp.draw(c, faceX, faceY, bodyH, zoom, g * 4f * dir, abs(g) * bodyH * 0.04f) { drawHim(it) }
             drawCracks(c)
-        } else drawHim(c)
+        } else {
+            val fold = if (state == S.BIT && bit == Bit.LAUGH)
+                max(0f, sin((stateT - 0.6f) / 1.2f * PI_F)) * (if (stateT < 1.8f) 1f else 0f) +
+                    max(0f, sin((stateT - 2.9f) / 1.4f * PI_F)) * (if (stateT >= 2.9f) 1f else 0f)
+            else 0f
+            c.save()
+            c.scale(1f, 1f - 0.18f * fold, width / 2f, height / 2f + subY + bodyH * 0.5f)     // feet stay put
+            drawHim(c)
+            c.restore()
+        }
     }
 
     private val walkUp = WalkUp()
@@ -2475,6 +2492,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private val cracks = GlassCracks()
+    private val knockHit = FloatArray(2)
     private var hits = 0
 
     private fun drawCracks(c: Canvas) {
@@ -2482,9 +2500,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val grow = 1f + 1.3f * zoom
         val alpha = ((6.6f - stateT) / 1.2f).coerceIn(0f, 1f)        // heals as he backs away
         for (i in 0 until hits) {
-            val side = if (i % 2 == 0) 1f else -1f
-            val x = width / 2f + subX + side * (80f + i * 6f) * k * grow
-            val y = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k + zoom * bodyH * 0.2f + (205f - i * 9f - Spec.HY) * k * grow
+            val x = width / 2f + subX + (knockHit[0] - Spec.AXIS + (i - 1.5f) * 9f) * k * grow
+            val y = height / 2f + subY + (Spec.HY - Spec.FH / 2f) * k + zoom * bodyH * 0.2f + (knockHit[1] + (i % 2) * 12f - Spec.HY) * k * grow
             cracks.draw(c, x, y, bodyH * (0.35f + 0.1f * i), 31 + i, alpha)
         }
     }
@@ -2728,6 +2745,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
+        if (l === armA && state == S.BIT && bit == Bit.TAPGLASS && stateT > 1.7f && stateT < 5f) { drawKnockArm(c, sd, dx, arm); return }
         val r = if (l === armA) reachL else if (l === armB) reachR else null
         if (r != null && r.amt > 0.02f) { drawBentArm(c, arm, r); return }
         val ru = l.rot(psi, 0f, sd)
@@ -2745,6 +2763,51 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val hy = ey + cos(a2) * half
         drawSleeve(c, arm, sx, Spec.SHOULDER_Y, ex, ey, hx, hy)
         if (l === armB) drawHeldBanana(c, hx, hy, 0f)
+    }
+
+    /** -0.45 = fist drawn back, 1 = knuckles on the glass. A knock lands every half second from 2.5 s. */
+    private fun knockPush(tt: Float): Float {
+        for (i in 0 until 4) {
+            val u = tt - (2.5f + i * 0.5f)
+            if (u >= -0.3f && u < -0.09f) return -0.45f * sin((u + 0.3f) / 0.21f * PI_F / 2f)
+            if (u >= -0.09f && u < 0f) { val q = (u + 0.09f) / 0.09f; return -0.45f + 1.45f * q * q }
+            if (u >= 0f && u < 0.2f) return (1f - u / 0.2f) * (1f - u / 0.2f)
+        }
+        return 0f
+    }
+
+    private var knockX = 0f
+    private var knockY = 0f
+    private val pGlove = paint(0xFF232329.toInt())
+
+    /** Elbow low and out, forearm upright, fist beside his face; the last beat is an open hand on the glass. */
+    private fun drawKnockArm(c: Canvas, sd: Float, dx: Float, arm: Bitmap) {
+        val tt = stateT
+        val up = ((tt - 1.7f) / 0.45f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) } *
+            (1f - ((tt - 4.7f) / 0.3f).coerceIn(0f, 1f))
+        val push = knockPush(tt)
+        val open = tt >= 4.2f
+        val sx = Spec.AXIS + dx
+        val sy = Spec.SHOULDER_Y
+        // from hanging at his side to the raised pose
+        val ex = sx + sd * lerp(8f, 62f - 8f * push, up)
+        val ey = sy + lerp(78f, 46f - 6f * push, up)
+        val hx = ex + sd * lerp(4f, 24f - 30f * push, up)
+        val hy = ey + lerp(78f, -78f + 6f * push, up)
+        val near = 1f + 0.22f * push * up + (if (open) 0.14f * up else 0f)
+        knockX = sx + (hx - sx) * near
+        knockY = sy + (hy - sy) * near
+        c.save()
+        c.scale(near, near, sx, sy)                  // coming at the screen makes it bigger, still joined at the shoulder
+        drawSleeve(c, arm, sx, sy, ex, ey, hx, hy)
+        if (open && up > 0.8f) {                     // three fingers and a thumb spread on the glass
+            pGlove.strokeWidth = 17f; pGlove.style = Paint.Style.STROKE
+            for (f in -1..1) c.drawLine(hx + f * 9f, hy - 6f, hx + f * 23f, hy - 40f + abs(f) * 6f, pGlove)
+            c.drawLine(hx - sd * 10f, hy + 4f, hx - sd * 34f, hy - 8f, pGlove)
+            pGlove.style = Paint.Style.FILL
+            c.drawCircle(hx, hy, 22f, pGlove)
+        }
+        c.restore()
     }
 
     /** The banana in his right hand, kept upright whatever the arm does. */

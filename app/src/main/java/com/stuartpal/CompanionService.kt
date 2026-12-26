@@ -188,7 +188,7 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
 
     private fun runWheel(id: String) {
         // anything he has to act out needs him up from the desk first
-        if (rig != null && id !in listOf("lock", "unlock", "gaming", "hide", "size", "red")) toggleGaming()
+        if (rig != null && id !in listOf("lock", "unlock", "gaming", "hide", "size", "red", "follow")) toggleGaming()
         when (id) {
             "lock" -> setLocked(true)
             "unlock" -> setLocked(false)
@@ -197,6 +197,8 @@ class CompanionService : AccessibilityService(), CompanionView.Host {
             "couch" -> watchTogether(!watchManual)
             "drop" -> dropIn()
             "gaming" -> toggleGaming()
+            "laugh" -> testAction("bit:5")
+            "follow" -> prefs.edit().putBoolean("follow", !prefs.getBoolean("follow", true)).apply()
             "red" -> toggleRed()
             "size" -> showSizePanel()
             "hide" -> setActive(false)
