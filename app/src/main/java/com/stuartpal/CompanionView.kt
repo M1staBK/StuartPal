@@ -1967,8 +1967,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     // the party horn: now and then he blows it with his eyes squeezed shut
     private var hornT = 0f
     private var hornNext = 6f
-    private val pHorn = paint(0xFFEC3E78.toInt())
-    private val pHornTip = paint(0xFFFFC82E.toInt())
 
     fun blowHorn() { if (partying) hornT = 1.8f }
 
@@ -1981,15 +1979,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
+    private val horn = PartyHorn()
+
     private fun drawHorn(c: Canvas, fi: Int, psi: Float) {
         if (hornT <= 0f || Spec.MOUTH_SC[fi] < 0.3f) return
-        val out = 26f + 78f * max(0f, sin((1.8f - hornT) / 0.9f * PI_F))       // rolls out twice
+        val open = max(0f, sin((1.8f - hornT) / 0.9f * PI_F))                 // rolls out twice
         val side = if (sin(psi) < -0.1f) -1f else 1f
-        val x = Spec.MOUTH_CX[fi]
-        val y = Spec.MOUTH_Y + 4f
-        pHorn.style = Paint.Style.STROKE; pHorn.strokeWidth = 14f; pHorn.strokeCap = Paint.Cap.ROUND
-        c.drawLine(x, y, x + side * out, y - 8f, pHorn)
-        c.drawCircle(x + side * out, y - 8f, 12f, pHornTip)
+        horn.draw(c, Spec.MOUTH_CX[fi], Spec.MOUTH_Y + 4f, side, open)
     }
 
     /** The same art with its colour taken out and lifted to white, so sleeves keep their shading. */
@@ -2544,7 +2540,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val laughing = smoothStep((tt - 0.6f) / 0.3f) * (1f - smoothStep((tt - 4.0f) / 0.35f))
         val sy = Spec.SHOULDER_Y
         for (side in floatArrayOf(-1f, 1f)) {
-            laughRig.move(Spec.AXIS + side * 100f, sy)
+            laughRig.move(Spec.AXIS + side * 116f, sy)
             val sx = laughRig.out[0]
             val syNow = laughRig.out[1]
             var tx = sx + side * 34f
@@ -2826,7 +2822,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     /** Every arm in every animation is drawn here: rooted inside the body, round at the elbow, glove on the wrist. */
-    private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float) {
+    private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, shoulder: Float, ex: Float, ey: Float, hx: Float, hy: Float) {
+        // every arm roots on the side of his body, below the mouth; elbows and hands stay where each move puts them
+        val sy = shoulder + 46f
         val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
         val tex = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
         val glove = gloveBmp ?: run {

@@ -90,8 +90,21 @@ internal class WhiteSuit : Wearable {
             if (i == 0) path.moveTo(x, p[i + 1]) else path.lineTo(x, p[i + 1])
         }
         path.close()
-        fill.color = if (Color.alpha(colour) < 255) colour else shade(colour, sin(p[0] + psi), p[1])
-        c.drawPath(path, fill)
+        val n = p.size / 2
+        val v = FloatArray(n * 2)
+        val col = IntArray(n * 2)
+        for (i in 0 until n) {
+            val at = p[i * 2] + psi
+            val f = if (cos(at) >= 0f) at else if (sin(at) > 0f) 1.5708f else -1.5708f
+            v[i * 2] = Spec.AXIS + half(p[i * 2 + 1]) * sin(f)
+            v[i * 2 + 1] = p[i * 2 + 1]
+            col[i] = if (Color.alpha(colour) < 255) colour else shade(colour, sin(f), p[i * 2 + 1])
+        }
+        fill.style = Paint.Style.STROKE; fill.strokeWidth = 1f; fill.color = col[0]
+        c.drawPath(path, fill)                                   // a hairline to smooth the mesh edge
+        fill.style = Paint.Style.FILL
+        val idx = Triangles.clip(v)
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, v.size, v, 0, null, 0, col, 0, idx, 0, idx.size, mesh)
     }
 
     private fun dot(c: Canvas, psi: Float, f: Float, y: Float, r: Float, colour: Int) {
@@ -104,48 +117,159 @@ internal class WhiteSuit : Wearable {
     private val box = RectF()
 }
 
-/** White and gold cone hat. It sits still; its stripes and seam turn with him. */
-internal class PartyHat : Wearable {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
+/** Cuts a simple outline into triangles. */
+internal object Triangles {
+    fun clip(v: FloatArray): ShortArray {
+        val left = (0 until v.size / 2).toMutableList()
+        fun x(i: Int) = v[i * 2]
+        fun y(i: Int) = v[i * 2 + 1]
+        fun cross(a: Int, b: Int, c: Int) = (x(b) - x(a)) * (y(c) - y(a)) - (y(b) - y(a)) * (x(c) - x(a))
+        var area = 0f
+        for (i in left) { val j = (i + 1) % left.size; area += x(i) * y(j) - x(j) * y(i) }
+        val turn = if (area >= 0f) 1f else -1f
+        val out = ArrayList<Short>()
+        var guard = 0
+        while (left.size > 3 && guard++ < 100) {
+            for (k in left.indices) {
+                val a = left[(k + left.size - 1) % left.size]; val b = left[k]; val c = left[(k + 1) % left.size]
+                if (cross(a, b, c) * turn <= 0f) continue
+                if (left.any { it != a && it != b && it != c && cross(a, b, it) * turn >= 0f &&
+                        cross(b, c, it) * turn >= 0f && cross(c, a, it) * turn >= 0f }) continue
+                out.add(a.toShort()); out.add(b.toShort()); out.add(c.toShort()); left.removeAt(k)
+                break
+            }
+        }
+        for (i in left.take(3)) out.add(i.toShort())
+        return out.toShortArray()
+    }
+}
 
-    private fun tone(r: Int, g: Int, b: Int, l: Float) =
-        Color.rgb((r * l).toInt().coerceAtMost(255), (g * l).toInt().coerceAtMost(255), (b * l).toInt().coerceAtMost(255))
+/** Triangle strips and fans shared by the party things. */
+internal class PartyMesh {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    fun tone(c: Int, l: Float, alpha: Int = 255) = Color.argb(alpha, (Color.red(c) * l).toInt().coerceIn(0, 255),
+        (Color.green(c) * l).toInt().coerceIn(0, 255), (Color.blue(c) * l).toInt().coerceIn(0, 255))
+
+    /** A grid from (u, v) in 0..1. */
+    fun grid(c: Canvas, nu: Int, nv: Int, at: (Float, Float, FloatArray) -> Unit, colour: (Float, Float) -> Int) {
+        val v = FloatArray((nu + 1) * (nv + 1) * 2)
+        val col = IntArray(v.size)
+        val p = FloatArray(2)
+        for (j in 0..nv) for (i in 0..nu) {
+            val n = j * (nu + 1) + i
+            at(i / nu.toFloat(), j / nv.toFloat(), p)
+            v[n * 2] = p[0]; v[n * 2 + 1] = p[1]
+            col[n] = colour(i / nu.toFloat(), j / nv.toFloat())
+        }
+        val idx = ShortArray(nu * nv * 6)
+        var t = 0
+        for (j in 0 until nv) for (i in 0 until nu) {
+            val a = j * (nu + 1) + i
+            val b = a + nu + 1
+            for (q in intArrayOf(a, b, a + 1, a + 1, b, b + 1)) idx[t++] = q.toShort()
+        }
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, v.size, v, 0, null, 0, col, 0, idx, 0, idx.size, paint)
+    }
+
+    /** A thin pointed sliver, for tinsel and streamers. */
+    fun strand(c: Canvas, x: Float, y: Float, a: Float, len: Float, wide: Float, colour: Int) {
+        val dx = cos(a); val dy = sin(a)
+        val v = floatArrayOf(x - dy * wide, y + dx * wide, x + dy * wide, y - dx * wide, x + dx * len, y + dy * len)
+        val col = intArrayOf(tone(colour, 0.8f), tone(colour, 0.95f), tone(colour, 1.2f), 0, 0, 0)
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, 6, v, 0, null, 0, col, 0, null, 0, 0, paint)
+    }
+}
+
+/** A real blow-out: plastic mouthpiece, striped paper tube that uncurls, and a tuft on the end. */
+internal class PartyHorn {
+    private val mesh = PartyMesh()
+    private val xs = FloatArray(61)
+    private val ys = FloatArray(61)
+
+    fun draw(c: Canvas, x: Float, y: Float, side: Float, open: Float) {
+        // the paper: straight as far as it is blown out, then rolled into a tightening coil
+        val length = 150f
+        val straight = 0.18f + 0.82f * open
+        var px = x + side * 26f
+        var py = y
+        var a = 0f
+        for (i in 0..60) {
+            xs[i] = px; ys[i] = py
+            val s = i / 60f
+            if (s > straight) a += 0.10f + 0.22f * (s - straight) / max(0.05f, 1f - straight)
+            else a = -0.07f + 0.2f * s * s                          // a soft sag
+            px += side * cos(a) * length / 60f
+            py += sin(a) * length / 60f
+        }
+        // ribbon across the tube: clear rim, shaded edge, glint, shaded edge, clear rim
+        val across = floatArrayOf(-1.15f, -0.9f, -0.35f, 0.35f, 0.9f, 1.15f)
+        val light = floatArrayOf(0.7f, 0.75f, 1.3f, 1f, 0.66f, 0.66f)
+        mesh.grid(c, 60, 5, { u, v, p ->
+            val i = (u * 60f).roundToInt()
+            val k = (v * 5f).roundToInt()
+            val b = max(0, i - 1); val e = min(60, i + 1)
+            val dx = xs[e] - xs[b]; val dy = ys[e] - ys[b]
+            val len = max(1e-3f, hypot(dx, dy))
+            val half = 11f - 4f * u
+            p[0] = xs[i] - dy / len * half * across[k]
+            p[1] = ys[i] + dx / len * half * across[k]
+        }, { u, v ->
+            val k = (v * 5f).roundToInt()
+            val stripe = ((u * 9f + v * 0.8f) % 1f) < 0.45f
+            mesh.tone(if (stripe) 0xFFFFC82E.toInt() else 0xFFF6F4EE.toInt(), light[k], if (k == 0 || k == 5) 0 else 255)
+        })
+        // mouthpiece and its collar
+        mesh.grid(c, 8, 6, { u, v, p ->
+            val half = if (u > 0.78f) 13f else 6f + 5f * u
+            p[0] = x + side * 29f * u
+            p[1] = y + (v * 2f - 1f) * half
+        }, { u, v -> mesh.tone(if (u > 0.78f) 0xFFD9DCE4.toInt() else 0xFF2E7BE0.toInt(), 1.25f - abs(v - 0.3f) * 0.9f) })
+        for (i in 0 until 14) mesh.strand(c, xs[60], ys[60], i * 0.449f, 8f + 16f * open, 2.6f,
+            if (i % 2 == 0) 0xFFFFC82E.toInt() else 0xFFF6F4EE.toInt())
+    }
+}
+
+/** White and gold cone hat, all triangles. It sits still; its stripes turn with him. */
+internal class PartyHat : Wearable {
+    private val mesh = PartyMesh()
 
     override fun draw(c: Canvas, psi: Float, headX: Float, headY: Float) {
         val cx = Spec.AXIS + 8f * sin(psi)
         val tipX = cx + 16f * sin(psi)
-        val n = 26
-        val rows = 9
-        for (r in 0 until rows) for (i in 0 until n) {
-            val a0 = -1.5708f + 3.1416f * i / n
-            val a1 = -1.5708f + 3.1416f * (i + 1) / n
-            val v0 = r / rows.toFloat()
-            val v1 = (r + 1) / rows.toFloat()
-            fun px(a: Float, v: Float) = cx + (tipX - cx) * v + 62f * (1f - v) * sin(a)
-            fun py(a: Float, v: Float) = 42f - 100f * v + 13f * (1f - v) * cos(a)
-            var turn = ((a0 - psi) / 6.2832f + v0 * 1.3f) % 1f
+        fun cone(u: Float, v: Float, grow: Float, p: FloatArray) {
+            val a = (u - 0.5f) * 3.14159f
+            p[0] = cx + (tipX - cx) * v + (62f * (1f - v) + grow) * sin(a)
+            p[1] = 42f - 100f * v + 13f * (1f - v) * cos(a)
+        }
+        // a soft rim first so the cone's edge is smooth, then the cone
+        mesh.grid(c, 1, 24, { u, v, p -> cone(u, v, if (v < 0.99f) 1.4f else 0f, p) }, { _, _ -> 0x99B08A20.toInt() })
+        mesh.grid(c, 48, 36, { u, v, p -> cone(u, v, 0f, p) }, { u, v ->
+            val a = (u - 0.5f) * 3.14159f
+            var turn = ((a - psi) / 6.2832f + v * 1.1f) % 1f
             if (turn < 0f) turn += 1f
-            val light = 0.68f + 0.38f * sqrt(max(0f, 1f - (sin(a0) + 0.3f) * (sin(a0) + 0.3f) * 0.6f))
-            paint.color = if ((turn * 4f) % 1f < 0.4f) tone(255, 200, 46, light) else tone(248, 246, 240, light)
-            path.reset()
-            path.moveTo(px(a0, v0), py(a0, v0)); path.lineTo(px(a1, v0) + 0.6f, py(a1, v0))
-            path.lineTo(px(a1, v1) + 0.6f, py(a1, v1) - 0.6f); path.lineTo(px(a0, v1), py(a0, v1) - 0.6f)
-            path.close()
-            c.drawPath(path, paint)
+            val gold = (turn * 4f) % 1f < 0.38f
+            val glint = 0.3f * exp(-(a + 0.55f) * (a + 0.55f) * 14f)
+            mesh.tone(if (gold) 0xFFFFC52A.toInt() else 0xFFF4F2EA.toInt(),
+                0.68f + 0.36f * sqrt(max(0f, 1f - (sin(a) + 0.3f) * (sin(a) + 0.3f) * 0.6f)) + glint)
+        })
+        // tinsel round the brim
+        for (i in 0 until 150) {
+            val a = -1.62f + 3.24f * i / 149f
+            val h = sin(i * 91.7f) * 43758.5f
+            val r = h - floor(h)
+            mesh.strand(c, cx + 62f * sin(a), 42f + 13f * cos(a), r * 6.2832f, 8f + 7f * r, 2.4f,
+                mesh.tone(0xFFFFCC3A.toInt(), 0.8f + 0.35f * r))
         }
-        // fluffy brim and pompom
-        for (i in 0..18) {
-            val a = -1.5708f + 3.1416f * i / 18f
-            paint.color = tone(255, 214, 80, 0.8f + 0.2f * cos(a + 0.4f))
-            c.drawCircle(cx + 62f * sin(a), 42f + 13f * cos(a), 8f, paint)
+        // pompom of fine streamers
+        for (i in 0 until 90) {
+            val a = i * 2.39996f
+            val len = 11f + 9f * ((i * 37) % 10) / 10f
+            mesh.strand(c, tipX, -60f, a, len, 2.2f, if (i % 3 == 0) 0xFFFFC82E.toInt() else 0xFFF6F4EE.toInt())
         }
-        for (i in 0 until 12) {
-            val a = i * 0.5236f
-            paint.color = tone(248, 246, 240, 0.85f + 0.15f * sin(a + 2f))
-            c.drawCircle(tipX + 9f * cos(a), -61f + 9f * sin(a), 7f, paint)
-        }
-        paint.color = Color.WHITE
-        c.drawCircle(tipX, -61f, 11f, paint)
+        mesh.grid(c, 20, 3, { u, v, p ->
+            val a = u * 6.2832f
+            p[0] = tipX + cos(a) * 8f * v; p[1] = -60f + sin(a) * 8f * v
+        }, { _, v -> mesh.tone(0xFFFFFFFF.toInt(), 1f - 0.18f * v) })
     }
 }
