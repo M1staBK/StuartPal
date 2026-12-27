@@ -1501,7 +1501,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                                 if (tt >= hit && once(2 shl n)) squashV += 0.9f          // the whole body jolts
                         }
                         tRock = 0f                    // the spine does the swaying
-                        tBob = abs(sin(tt * 13f)) * 7f
+                        tBob = 0f                     // the rig moves him; the picture it bends stays still
                         if (once(1)) say("HAHAHA!", 2.2f, true)
                     }
                     Bit.SNEEZE -> {
@@ -2008,7 +2008,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     fun wear(ids: Set<String>) {
         wearing = Cosmetics.ALL.map { it.first }.filter { it in ids }.mapNotNull { Cosmetics.make(it) }     // suit under hats
         suited = "suit" in ids
-        stuart3d = null
         partying = "party" in ids
         invalidate()
     }
@@ -2520,28 +2519,57 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             drawCracks(c)
         } else {
             if (state == S.BIT && bit == Bit.LAUGH) {
-                val model = stuart3d ?: Stuart3D(::bodyPixels, suited).also { stuart3d = it }
-                val head = model.draw(c, stateT, width / 2f + subX, height / 2f + subY + bodyH * 0.5f, bodyH * 0.9f)
+                toWin(0f, 0f)
+                val ox = fx
+                val oy = fy
+                noArms = true
+                laughRig.draw(c, stateT, ox, oy, k) { drawHim(it) }       // his own art, suit and hat included
+                noArms = false
                 c.save()
-                c.translate(head[0], head[1])
-                c.rotate(head[2])
-                c.scale(head[3] * 2f, head[3] * 2f)          // hats are drawn in half-size sprite units
-                c.translate(-Spec.AXIS, -28f)
-                for (item in wearing) if (item is SantaHat || item is PartyHat) item.draw(c, 0f, 162f, 0f)
+                c.translate(ox, oy)
+                c.scale(k, k)
+                laughArms(c, stateT)
                 c.restore()
             } else drawHim(c)
         }
     }
 
     private val walkUp = WalkUp()
-    private var stuart3d: Stuart3D? = null
+    private val laughRig = LaughRig()
+    private var noArms = false
 
-    private fun bodyPixels(n: Int): IntArray {
-        val b = context.assets.open("body_$n.png").use { android.graphics.BitmapFactory.decodeStream(it) }!!
-        val px = IntArray(648 * 1020)
-        val full = if (b.width == 648) b else Bitmap.createScaledBitmap(b, 648, 1020, true)
-        full.getPixels(px, 0, 648, 0, 0, 648, 1020)
-        return px
+    /** His own sleeves and gloves: relaxed, then the left pats his belly while the right slams the air. */
+    private fun laughArms(c: Canvas, tt: Float) {
+        val arm = bArm ?: return
+        val laughing = smoothStep((tt - 0.6f) / 0.3f) * (1f - smoothStep((tt - 4.0f) / 0.35f))
+        val sy = Spec.SHOULDER_Y
+        for (side in floatArrayOf(-1f, 1f)) {
+            laughRig.move(Spec.AXIS + side * 100f, sy)
+            val sx = laughRig.out[0]
+            val syNow = laughRig.out[1]
+            var tx = sx + side * 34f
+            var ty = syNow + 148f
+            if (side < 0f) {
+                laughRig.move(Spec.AXIS - 48f, 352f - 12f * max(0f, sin(tt * 19f)))
+                tx = lerp(tx, laughRig.out[0], laughing); ty = lerp(ty, laughRig.out[1], laughing)
+            } else if (tt > 0.6f && tt < 4.25f) {
+                val at = slamAt(tt)
+                tx = Spec.AXIS + at.first; ty = at.second
+            }
+            var dx = tx - sx
+            var dy = ty - syNow
+            val d = max(1f, hypot(dx, dy))
+            val reach = min(d, 156f)
+            dx /= d; dy /= d
+            val hx = sx + dx * reach
+            val hy = syNow + dy * reach
+            // two equal bones: the elbow sits out to the side of the line from shoulder to hand
+            val bow = sqrt(max(0f, 79f * 79f - reach * reach / 4f)) + 6f
+            var nx = -dy
+            var ny = dx
+            if (nx * side < 0f) { nx = -nx; ny = -ny }
+            drawSleeve(c, arm, sx, syNow, (sx + hx) / 2f + nx * bow, (syNow + hy) / 2f + ny * bow, hx, hy)
+        }
     }
 
     private fun walkingUp() = state == S.BIT && bit == Bit.TAPGLASS && (stateT < 2f || (stateT >= 5f && stateT < 7f))
@@ -2837,6 +2865,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
+        if (noArms) return
         if (l === armA && state == S.BIT && bit == Bit.TAPGLASS && stateT > 1.7f && stateT < 5f) { drawKnockArm(c, sd, dx, arm); return }
         val r = if (l === armA) reachL else if (l === armB) reachR else null
         if (r != null && r.amt > 0.02f) { drawBentArm(c, arm, r); return }

@@ -14,27 +14,31 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
     private fun load(name: String): Bitmap = files.open(name).use { BitmapFactory.decodeStream(it)!! }
     private val desk: Bitmap
     private val chair: Bitmap
+    private val mouse: Bitmap
 
     init {
-        val base = load(if (colour == "Yellow") "desk_yellow.png" else "desk_red.png")
-        desk = base.copy(Bitmap.Config.ARGB_8888, true)
-        if (colour != "Red" && colour != "Yellow") {
-            val accent = load("desk_accent.png")
-            val px = IntArray(accent.width * accent.height)
-            accent.getPixels(px, 0, accent.width, 0, 0, accent.width, accent.height)
-            val hsv = FloatArray(3)
-            for (i in px.indices) if (Color.alpha(px[i]) > 0) {
-                Color.colorToHSV(px[i], hsv)
-                val hue = DeskColors.HUE[colour]
-                if (hue != null) hsv[0] = hue else { hsv[1] = 0.04f; hsv[2] = min(1f, hsv[2] * 1.05f) }
-                px[i] = Color.HSVToColor(Color.alpha(px[i]), hsv)
-            }
-            val tinted = Bitmap.createBitmap(px, accent.width, accent.height, Bitmap.Config.ARGB_8888)
-            Canvas(desk).drawBitmap(tinted, 0f, 0f, null)
+        val kind = if (colour == "Yellow") "yellow" else "red"
+        desk = tinted("desk_$kind.png", "desk_accent.png", colour)
+        chair = tinted("desk_chair_$kind.png", "desk_chair_accent.png", colour)
+        mouse = tinted("desk_mouse_$kind.png", "desk_mouse_accent.png", colour).also { it.setHasMipMap(true) }
+    }
+
+    /** One layer of the art with its accent parts re-hued, unless it is one of the two drawn colours. */
+    private fun tinted(layer: String, accentName: String, colour: String): Bitmap {
+        val out = load(layer).copy(Bitmap.Config.ARGB_8888, true)
+        if (colour == "Red" || colour == "Yellow") return out
+        val accent = load(accentName)
+        val px = IntArray(accent.width * accent.height)
+        accent.getPixels(px, 0, accent.width, 0, 0, accent.width, accent.height)
+        val hsv = FloatArray(3)
+        for (i in px.indices) if (Color.alpha(px[i]) > 0) {
+            Color.colorToHSV(px[i], hsv)
+            val hue = DeskColors.HUE[colour]
+            if (hue != null) hsv[0] = hue else { hsv[1] = 0.04f; hsv[2] = min(1f, hsv[2] * 1.05f) }
+            px[i] = Color.HSVToColor(Color.alpha(px[i]), hsv)
         }
-        // the chair is the same picture, kept only where the chair mask is
-        chair = load("desk_chair.png").copy(Bitmap.Config.ARGB_8888, true)
-        Canvas(chair).drawBitmap(desk, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) })
+        Canvas(out).drawBitmap(Bitmap.createBitmap(px, accent.width, accent.height, Bitmap.Config.ARGB_8888), 0f, 0f, null)
+        return out
     }
 
     private var fitDesk: Bitmap? = null
@@ -59,22 +63,35 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
     private var queued = 0
     private var taps = 0
     private var clock = 0f
-    private var hx = 262f
-    private var tx = 262f
+    private val wasd = arrayOf(floatArrayOf(234f, 195f), floatArrayOf(220f, 203f), floatArrayOf(235f, 203f), floatArrayOf(251f, 203f))
+    private var key = 2
+    private var hx = 235f
+    private var hy = 203f
+    private var mx = 759f           // middle of the mouse
+    private var my = 197f
+    private var tx = 759f
+    private var ty = 197f
 
-    val busy get() = press > 0.01f || queued > 0 || abs(tx - hx) > 0.5f
+    val busy get() = press > 0.01f || queued > 0 || abs(wasd[key][0] - hx) > 0.5f || abs(tx - mx) > 0.5f
 
-    fun tap() { taps++; queued = 4 }
+    fun tap() {
+        taps++; queued = 4
+        tx = 722f + (taps * 53 % 97); ty = 190f + (taps * 29 % 19)      // a new sweep of the mouse each touch
+    }
 
     fun update(dt: Float) {
         clock += dt
         press = max(0f, press - dt * 9f)
         if (queued > 0 && press < 0.2f) {
             queued--
-            tx = 232f + ((taps * 7 + queued * 13) % 9) * 9f       // a short reach, so the arm keeps its length
+            key = (key + 1 + (taps + queued) % 3) % 4
             press = 1f
         }
-        hx += (tx - hx) * min(1f, dt * 22f)
+        val ease = min(1f, dt * 22f)
+        hx += (wasd[key][0] - hx) * ease
+        hy += (wasd[key][1] - hy) * ease
+        mx += (tx - mx) * min(1f, dt * 11f)
+        my += (ty - my) * min(1f, dt * 11f)
     }
 
     private fun stroke(c: Canvas, colour: Int, width: Float) {
@@ -184,8 +201,10 @@ internal class GamingScene(private val files: android.content.res.AssetManager, 
         c.drawBitmap(table, null, whole, art)
 
         // hands rest on the keyboard and mouse, and only move when you touch the screen
-        arm(c, 400f, 300f + breath, 270f, 310f, hx, 205f - 9f * hit)
-        arm(c, 565f, 300f + breath, 700f, 320f, 762f + (if (taps % 2 == 0) 5f else -5f) * hit, 208f - 6f * hit)
+        box.set(mx - 37f, my - 31f, mx + 37f, my + 31f)
+        c.drawBitmap(mouse, null, box, art)
+        arm(c, 400f, 300f + breath, 255f, 312f, hx, hy + 6f - 8f * hit)
+        arm(c, 565f, 300f + breath, 700f, 325f, mx + 2f, my + 17f - 3f * hit)
 
         val unit = 490f / 857f                                    // art pixels per sprite-file pixel
         val left = 481f - 324f * unit
