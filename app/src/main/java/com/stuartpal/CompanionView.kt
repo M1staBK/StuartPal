@@ -3315,7 +3315,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     /** One tuft of fur, fur flowing to the right. Drawn once in a few variants, then reused all over the head. */
-    private val tuftBmps: Array<Bitmap> by lazy { Array(3) { makeTuft(it) } }
+    private val tuftBmps: Array<Bitmap> by lazy {       // curls cut from the reference picture
+        Array(3) { n -> ctx.assets.open("curl_$n.png").use { BitmapFactory.decodeStream(it) } }
+    }
 
     private fun makeTuft(seed: Int): Bitmap {
         val bmp = Bitmap.createBitmap(208, 208, Bitmap.Config.ARGB_8888)     // local -52..52 at twice the resolution
@@ -3352,11 +3354,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     /** Where each tuft grows: { angle round the head (0 = front), distance from the middle, height, size }. */
     private val wigTufts: List<FloatArray> by lazy {
         val out = ArrayList<FloatArray>()
-        out.add(floatArrayOf(0f, 0f, 4f, 36f))                                                   // crown
-        for (i in 0 until 6) out.add(floatArrayOf(i * 60f + 30f, 45f, 14f, 34f))                  // top
-        for (i in 0 until 10) out.add(floatArrayOf(i * 36f + 18f, 80f, 38f, 30f))                 // hairline
-        for (a in intArrayOf(80, 112, 146, 180, 214, 248, 280)) out.add(floatArrayOf(a.toFloat(), 90f, 72f, 30f))   // sides, back
-        for (a in intArrayOf(96, 130, 163, 197, 230, 264)) out.add(floatArrayOf(a.toFloat(), 90f, 104f, 24f))       // nape
+        out.add(floatArrayOf(0f, 0f, 2f, 50f))                                                 // tall crown
+        for (i in 0 until 6) out.add(floatArrayOf(i * 60f + 30f, 56f, 14f, 46f))                    // top
+        for (i in 0 until 10) out.add(floatArrayOf(i * 36f + 18f, 88f, 34f, 42f))                  // hairline
+        for (a in intArrayOf(82, 114, 180, 246, 278)) out.add(floatArrayOf(a.toFloat(), 122f, 66f, 50f))   // big side puffs
+        for (a in intArrayOf(96, 146, 214, 264)) out.add(floatArrayOf(a.toFloat(), 112f, 112f, 44f))      // lower puffs
+        for (a in intArrayOf(130, 163, 197, 230)) out.add(floatArrayOf(a.toFloat(), 92f, 110f, 34f))      // nape
+        out.add(floatArrayOf(14f, 92f, 50f, 20f))                                                // loose curl on the forehead
         out
     }
     private val wigPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
