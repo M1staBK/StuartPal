@@ -1272,6 +1272,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     // ---- bending arms: any time a hand has to visit a spot, the elbow folds as much as needed to get it there ------------------
     private class Reach(val sd: Float) {                 // sd -1 = left arm, 1 = right arm
+        var cry = false                                 // last sent by crying: keep that arm shape until it is back down
         var on = false                                  // a move wants this hand somewhere right now
         var tx = 0f; var ty = 0f                        // where
         var wantUpper = 79f; var wantLift = 0f; var wantBend = 1f
@@ -1287,6 +1288,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun sendHand(r: Reach, x: Float, y: Float, upper: Float = 79f, lift: Float = 0f, bend: Float = 1f,
                          inset: Float = 0f, palm: Float = 0f) {
         r.wantInset = inset; r.wantPalm = palm
+        r.cry = state == S.CRY
         r.on = true; r.tx = x; r.ty = y; r.wantUpper = upper; r.wantLift = lift; r.wantBend = bend
     }
 
@@ -1314,7 +1316,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 r.palm = lerp(r.palm, r.wantPalm, k)
             }
         }
-        r.amt = lerp(r.amt, if (r.on) 1f else 0f, min(1f, dt * 8f))
+        r.amt = lerp(r.amt, if (r.on) 1f else 0f, min(1f, dt * (if (r.cry && !r.on) 4f else 8f)))
         if (r.amt > 0.1f) armsOver = true
     }
 
@@ -2754,6 +2756,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
+    private fun pathCubic(ax: Float, ay: Float, bx: Float, by: Float, x: Float, y: Float, steps: Int) {
+        val x0 = pathX[pathN - 1]
+        val y0 = pathY[pathN - 1]
+        for (i in 1..steps) {
+            val u = i / steps.toFloat()
+            val v = 1f - u
+            pathAdd(v * v * v * x0 + 3f * v * v * u * ax + 3f * v * u * u * bx + u * u * u * x,
+                    v * v * v * y0 + 3f * v * v * u * ay + 3f * v * u * u * by + u * u * u * y)
+        }
+    }
+
     private fun pointAt(along: Float, out: FloatArray) {
         var i = 1
         while (i < pathN - 1 && pathL[i] < along) i++
@@ -2899,16 +2912,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val handX = elbowX + (hx - elbowX) * short
         val handY = elbowY + (hy - elbowY) * short
 
-        traceBody()
+        // painted exactly once: a second pass starting at the elbow left a dark seam there
+        val crosses = abs(handX - leanX - Spec.AXIS) < halfBody(handY - leanY) + 16f
         c.save()
-        c.clipOutPath(bodyOutline)
-        paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY)
+        if (!crosses) { traceBody(); c.clipOutPath(bodyOutline) }
+        paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY, inFront = crosses)
         c.restore()
-        if (abs(handX - leanX - Spec.AXIS) < halfBody(handY - leanY) + 16f) {
-            tubeFrom = hypot(elbowX - rootX, elbowY - rootY) * 0.9f       // from the elbow, which is off his body
-            paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY)
-            tubeFrom = 0f
-        }
     }
 
     /** Even out the path points, then relax the corners. Both ends stay where they are. */
@@ -2937,29 +2946,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val pFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPath = Path()
 
-    /** Skin behind the arm mesh: a soft underarm web into his side, and a solid core so bends never pinch. */
+    /** Skin behind the arm mesh: a solid core so bends never pinch. */
     private fun armFill(c: Canvas, tex: Bitmap, sx: Float, sy: Float, side: Float) {
         val len = pathL[pathN - 1]
         fun layer(t: Bitmap, alpha: Int) {
             val mid = t.getPixel(t.width / 2, t.height / 2)
             val edge = t.getPixel(t.width * (if (side < 0f) 1 else 4) / 5, t.height / 2)
             pFill.colorFilter = bp.colorFilter
-            val drop = ((pathY[pathN - 1] - pathY[0]) / 110f).coerceIn(0f, 1f) * abs(side)
-            if (tubeFrom == 0f && drop > 0.1f) {
-                pointAt(min(len, 30f + 30f * drop), ptA)
-                var bx = Spec.AXIS + (if (side < 0f) -1f else 1f) * (halfBody(Spec.SHOULDER_Y + 56f) - 8f)
-                var by = Spec.SHOULDER_Y + 56f
-                if (bentBody) { laughRig.move(bx, by); bx = laughRig.out[0]; by = laughRig.out[1] }
-                fillPath.reset()
-                fillPath.moveTo(sx, sy)
-                fillPath.lineTo(ptA[0], ptA[1])
-                fillPath.quadTo((sx + bx) / 2f, (ptA[1] + by) / 2f - 8f, bx, by)
-                fillPath.close()
-                pFill.style = Paint.Style.FILL
-                pFill.shader = LinearGradient(ptA[0], ptA[1], bx, by, mid, edge, Shader.TileMode.CLAMP)
-                pFill.alpha = alpha
-                c.drawPath(fillPath, pFill)
-            }
             pFill.shader = null
             pFill.color = mid
             pFill.alpha = alpha
@@ -3022,7 +3015,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** The arm itself: round at the shoulder and elbow, glove on the wrist. */
     private fun paintArm(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
-                         straight: Boolean = false) {
+                         straight: Boolean = false, inFront: Boolean = false) {
         val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
         val tex = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
         val glove = gloveBmp ?: run {
@@ -3031,8 +3024,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }.also { gloveBmp = it }
         val upperLen = max(1f, hypot(ex - sx, ey - sy))
         val foreLen = max(1f, hypot(hx - ex, hy - ey))
-        val round = min(upperLen, foreLen) * 0.85f
-        val a = min(0.45f, (upperLen - round) / upperLen)
         val side = ((sx - Spec.AXIS) / 40f).coerceIn(-1f, 1f)
 
         // the root sits inside the body, so the shoulder grows out of his side as one rounded shape
@@ -3041,23 +3032,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             pathStart(sx, sy)
             pathCurve(ex, ey, hx, hy, 30)
         } else {
-            pathStart(sx - side * 26f, sy - 14f)
-            pathCurve(sx, sy, lerp(sx, ex, a), lerp(sy, ey, a), 14)
-            pathAdd(ex + (sx - ex) * round / upperLen, ey + (sy - ey) * round / upperLen)
-            pathCurve(ex, ey, ex + (hx - ex) * round / foreLen, ey + (hy - ey) * round / foreLen, 18)
-            pathAdd(hx, hy)
+            // one continuous rubber curve from shoulder to hand, pulled towards the elbow: no crease, no fold
+            if (inFront) pathStart(sx, sy) else {
+                pathStart(sx - side * 26f, sy - 14f)
+                pathCurve(sx - side * 6f, sy - 8f, sx, sy, 8)
+            }
+            pathCubic(lerp(sx, ex, 0.72f), lerp(sy, ey, 0.72f), lerp(hx, ex, 0.72f), lerp(hy, ey, 0.72f), hx, hy, 30)
         }
-        // both bones are 79 long. One that looks shorter is angled in depth: the elbow goes back, the forearm comes forward
-        val elbowZ = if (straight) 0f else -sqrt(max(0f, 79f * 79f - upperLen * upperLen))
-        val handZ = if (straight) 0f else elbowZ + sqrt(max(0f, 79f * 79f - foreLen * foreLen))
-        val bendAt = upperLen / (upperLen + foreLen)
         smoothPath()
         shoulderSide = side
         armFill(c, tex, sx, sy, side)
-        drawTube(c, tex, 43f, 40f, 20f, !straight) { u ->
-            val z = if (u < bendAt) elbowZ * (u / bendAt) else elbowZ + (handZ - elbowZ) * ((u - bendAt) / (1f - bendAt))
-            (260f / (260f - z)).coerceIn(1f, 1.05f)   // only a hint of depth, so joints never thin out
-        }
+        drawTube(c, tex, 43f, 40f, 20f, !straight)        // same thickness all the way, so the elbow never puffs up
 
         smoothEdges(c, if (morph > 0.5f) skinOf(tex) else tex)
 
@@ -3083,7 +3068,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (l === armA && state == S.BIT && bit == Bit.TAPGLASS && stateT > 1.7f && stateT < 5f) { drawKnockArm(c, sd, dx, arm); return }
         val r = if (l === armA) reachL else if (l === armB) reachR else null
         if (r != null && r.amt > 0.02f) {
-            if (state == S.CRY && abs(armCs) >= 0.6f && Spec.HOLE_RX[currentFrame()] >= 1f) drawCryArm(c, arm, r)
+            if (r.cry && abs(armCs) >= 0.6f && Spec.HOLE_RX[currentFrame()] >= 1f) drawCryArm(c, arm, r)
             else drawBentArm(c, arm, r)
             return
         }
@@ -3128,16 +3113,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             paintArm(c, arm, x0, y0, (x0 + handX) / 2f, (y0 + handY) / 2f, handX, handY, straight = true)
             return
         }
-        traceBody()
         c.save()
-        c.clipOutPath(bodyOutline)
-        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY)
+        if (a <= 0.3f) { traceBody(); c.clipOutPath(bodyOutline) }
+        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY, inFront = a > 0.3f)
         c.restore()
-        if (a > 0.3f) {
-            tubeFrom = hypot(elbowX - sx, elbowY - sy) * 0.9f       // from the elbow, which is off his body
-            paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY)
-            tubeFrom = 0f
-        }
     }
 
     /** -0.45 = fist drawn back, 1 = knuckles on the glass. A knock lands every half second from 2.5 s. */
