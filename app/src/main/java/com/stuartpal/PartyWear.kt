@@ -172,6 +172,9 @@ internal class PartyMesh {
         c.drawVertices(Canvas.VertexMode.TRIANGLES, v.size, v, 0, null, 0, col, 0, idx, 0, idx.size, paint)
     }
 
+    fun raw(c: Canvas, v: FloatArray, col: IntArray, idx: ShortArray) =
+        c.drawVertices(Canvas.VertexMode.TRIANGLES, v.size, v, 0, null, 0, col, 0, idx, 0, idx.size, paint)
+
     /** A thin pointed sliver, for tinsel and streamers. */
     fun strand(c: Canvas, x: Float, y: Float, a: Float, len: Float, wide: Float, colour: Int) {
         val dx = cos(a); val dy = sin(a)
@@ -181,51 +184,92 @@ internal class PartyMesh {
     }
 }
 
-/** A real blow-out: plastic mouthpiece, striped paper tube that uncurls, and a tuft on the end. */
+/**
+ * A real blow-out in 3D. It leaves his mouth toward whoever he is facing, a little down and to the side so its length
+ * shows, and swells with perspective as it nears you. x right, y down, z out of the screen, in sprite units.
+ */
 internal class PartyHorn {
     private val mesh = PartyMesh()
-    private val xs = FloatArray(61)
-    private val ys = FloatArray(61)
+    private val n = 56
+    private val sides = 14
+    private val px = FloatArray(n + 1)
+    private val py = FloatArray(n + 1)
+    private val pz = FloatArray(n + 1)
+    private val rad = FloatArray(n + 1)
+    private val eye = 360f
 
-    fun draw(c: Canvas, x: Float, y: Float, side: Float, open: Float) {
-        // the paper: straight as far as it is blown out, then rolled into a tightening coil
-        val length = 150f
-        val straight = 0.18f + 0.82f * open
-        var px = x + side * 26f
-        var py = y
-        var a = 0f
-        for (i in 0..60) {
-            xs[i] = px; ys[i] = py
-            val s = i / 60f
-            if (s > straight) a += 0.10f + 0.22f * (s - straight) / max(0.05f, 1f - straight)
-            else a = -0.07f + 0.2f * s * s                          // a soft sag
-            px += side * cos(a) * length / 60f
-            py += sin(a) * length / 60f
+    fun draw(c: Canvas, x: Float, y: Float, psi: Float, open: Float) {
+        val yaw = psi + if (sin(psi) < -0.1f) -0.5f else 0.5f
+        val pitch = 0.2f
+        val straight = 0.2f + 0.8f * open                // how much of the paper is blown out
+        val step = 190f / n
+        var cx = 0f; var cy = 0f; var cz = 0f
+        var curl = 0f
+        for (i in 0..n) {
+            val s = i / n.toFloat()
+            px[i] = cx; py[i] = cy; pz[i] = cz
+            rad[i] = when {
+                s < 0.13f -> 5f + 22f * s                                     // blue mouthpiece
+                s < 0.17f -> 10.5f                                            // its collar
+                else -> 9.5f - 2.5f * s
+            }
+            if (s > straight) curl += 0.12f + 0.26f * (s - straight) / max(0.05f, 1f - straight)
+            val down = pitch + curl
+            cx += sin(yaw) * cos(down) * step
+            cy += sin(down) * step
+            cz += cos(yaw) * cos(down) * step
         }
-        // ribbon across the tube: clear rim, shaded edge, glint, shaded edge, clear rim
-        val across = floatArrayOf(-1.15f, -0.9f, -0.35f, 0.35f, 0.9f, 1.15f)
-        val light = floatArrayOf(0.7f, 0.75f, 1.3f, 1f, 0.66f, 0.66f)
-        mesh.grid(c, 60, 5, { u, v, p ->
-            val i = (u * 60f).roundToInt()
-            val k = (v * 5f).roundToInt()
-            val b = max(0, i - 1); val e = min(60, i + 1)
-            val dx = xs[e] - xs[b]; val dy = ys[e] - ys[b]
-            val len = max(1e-3f, hypot(dx, dy))
-            val half = 11f - 4f * u
-            p[0] = xs[i] - dy / len * half * across[k]
-            p[1] = ys[i] + dx / len * half * across[k]
-        }, { u, v ->
-            val k = (v * 5f).roundToInt()
-            val stripe = ((u * 9f + v * 0.8f) % 1f) < 0.45f
-            mesh.tone(if (stripe) 0xFFFFC82E.toInt() else 0xFFF6F4EE.toInt(), light[k], if (k == 0 || k == 5) 0 else 255)
-        })
-        // mouthpiece and its collar
-        mesh.grid(c, 8, 6, { u, v, p ->
-            val half = if (u > 0.78f) 13f else 6f + 5f * u
-            p[0] = x + side * 29f * u
-            p[1] = y + (v * 2f - 1f) * half
-        }, { u, v -> mesh.tone(if (u > 0.78f) 0xFFD9DCE4.toInt() else 0xFF2E7BE0.toInt(), 1.25f - abs(v - 0.3f) * 0.9f) })
-        for (i in 0 until 14) mesh.strand(c, xs[60], ys[60], i * 0.449f, 8f + 16f * open, 2.6f,
+
+        fun sx(vx: Float, vz: Float) = x + vx * eye / (eye - vz)
+        fun sy(vy: Float, vz: Float) = y + vy * eye / (eye - vz)
+
+        // far segments first, so the coil overlaps itself correctly
+        for (i in (0 until n).sortedBy { pz[it] }) {
+            val v = FloatArray((sides + 1) * 4)
+            val col = IntArray(v.size)
+            for (e in 0..1) {
+                val k = i + e
+                var tx = px[min(n, k + 1)] - px[max(0, k - 1)]
+                var ty = py[min(n, k + 1)] - py[max(0, k - 1)]
+                var tz = pz[min(n, k + 1)] - pz[max(0, k - 1)]
+                val tl = max(1e-3f, sqrt(tx * tx + ty * ty + tz * tz)); tx /= tl; ty /= tl; tz /= tl
+                // two directions across the tube
+                var ax = tz; var az = -tx
+                val al = max(1e-3f, hypot(ax, az)); ax /= al; az /= al
+                val bx = ty * az; val by = tz * ax - tx * az; val bz = -ty * ax
+                for (j in 0..sides) {
+                    val a = j * 6.2832f / sides
+                    val nx = ax * cos(a) + bx * sin(a)
+                    val ny = by * sin(a)
+                    val nz = az * cos(a) + bz * sin(a)
+                    val m = (j * 2 + e)
+                    val z = pz[k] + nz * rad[k]
+                    v[m * 2] = sx(px[k] + nx * rad[k], z)
+                    v[m * 2 + 1] = sy(py[k] + ny * rad[k], z)
+                    val s = i / n.toFloat()
+                    val base = when {
+                        s < 0.13f -> 0xFF2E7BE0.toInt()
+                        s < 0.17f -> 0xFFD9DCE4.toInt()
+                        (s * 10f + j / sides.toFloat()) % 1f < 0.45f -> 0xFFFFC82E.toInt()
+                        else -> 0xFFF6F4EE.toInt()
+                    }
+                    val lit = max(0f, -0.45f * nx - 0.6f * ny + 0.66f * nz)
+                    col[m] = mesh.tone(base, 0.58f + 0.55f * lit + 0.35f * lit * lit * lit * lit)
+                }
+            }
+            val idx = ShortArray(sides * 6)
+            var t = 0
+            for (j in 0 until sides) {
+                val a = j * 2
+                for (q in intArrayOf(a, a + 1, a + 2, a + 2, a + 1, a + 3)) idx[t++] = q.toShort()
+            }
+            mesh.raw(c, v, col, idx)
+        }
+
+        // tuft on the far end, bigger the closer it is to you
+        val s = eye / (eye - pz[n])
+        for (i in 0 until 26) mesh.strand(c, sx(px[n], pz[n]), sy(py[n], pz[n]), i * 2.39996f,
+            (7f + 14f * open) * s * (0.6f + 0.4f * ((i * 7) % 5) / 4f), 2.4f * s,
             if (i % 2 == 0) 0xFFFFC82E.toInt() else 0xFFF6F4EE.toInt())
     }
 }

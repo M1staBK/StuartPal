@@ -1984,8 +1984,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun drawHorn(c: Canvas, fi: Int, psi: Float) {
         if (hornT <= 0f || Spec.MOUTH_SC[fi] < 0.3f) return
         val open = max(0f, sin((1.8f - hornT) / 0.9f * PI_F))                 // rolls out twice
-        val side = if (sin(psi) < -0.1f) -1f else 1f
-        horn.draw(c, Spec.MOUTH_CX[fi], Spec.MOUTH_Y + 4f, side, open)
+        horn.draw(c, Spec.MOUTH_CX[fi], Spec.MOUTH_Y + 4f, psi, open)
     }
 
     /** The same art with its colour taken out and lifted to white, so sleeves keep their shading. */
