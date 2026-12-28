@@ -2544,8 +2544,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             laughRig.move(Spec.AXIS + side * Spec.ARM_LAT, sy)
             val sx = laughRig.out[0]
             val syNow = laughRig.out[1]
-            var tx = sx + side * 34f
-            var ty = syNow + 148f
+            var tx = sx + side * 16f
+            var ty = syNow + 156f
             if (side < 0f) {
                 laughRig.move(Spec.AXIS - 48f, 352f - 12f * max(0f, sin(tt * 19f)))
                 tx = lerp(tx, laughRig.out[0], laughing); ty = lerp(ty, laughRig.out[1], laughing)
@@ -2565,7 +2565,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             var nx = -dy
             var ny = dx
             if (nx * side < 0f) { nx = -nx; ny = -ny }
-            drawSleeve(c, arm, sx, syNow, (sx + hx) / 2f + nx * bow, (syNow + hy) / 2f + ny * bow, hx, hy)
+            var ex = (sx + hx) / 2f + nx * (bow - 6f)
+            var ey = (syNow + hy) / 2f + ny * (bow - 6f)
+            // elbows stay as close to his sides as when idle; the extra bend goes downwards
+            val extra = (ex - sx) * side - 20f
+            if (extra > 0f) { ex -= side * extra; ey += extra * 0.5f }
+            drawSleeve(c, arm, sx, syNow, ex, ey, hx, hy)
         }
     }
 
@@ -2797,7 +2802,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val outer = w / 2f * (0.08f + 0.92f * sqrt(q * (2f - q)))
                 // inside: meets the strap, spreads over his side, then tucks back into the arm
                 val r = (along / 96f).coerceAtMost(1f)
-                val inner = w / 2f * (0.85f + 0.15f * min(1f, along / 44f)) + 12f * hang * sin(3.14159f * r)
+                val inner = w / 2f * (0.85f + 0.15f * min(1f, along / 44f)) + 4f * hang * sin(3.14159f * r)
                 plus = if (outSign > 0f) outer else inner
                 minus = if (outSign > 0f) inner else outer
             }
@@ -2905,6 +2910,29 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
     }
 
+    /** Even out the path points, then relax the corners. Both ends stay where they are. */
+    private fun smoothPath() {
+        val n = min(40, pathX.size)
+        val len = pathL[pathN - 1]
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+        for (i in 0 until n) { pointAt(len * i / (n - 1), ptA); xs[i] = ptA[0]; ys[i] = ptA[1] }
+        repeat(30) {
+            var px = xs[0]
+            var py = ys[0]
+            for (i in 1 until n - 1) {
+                val x = xs[i]
+                val y = ys[i]
+                xs[i] = (px + 2f * x + xs[i + 1]) / 4f
+                ys[i] = (py + 2f * y + ys[i + 1]) / 4f
+                px = x
+                py = y
+            }
+        }
+        pathStart(xs[0], ys[0])
+        for (i in 1 until n) pathAdd(xs[i], ys[i])
+    }
+
     private val pFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPath = Path()
 
@@ -2935,7 +2963,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             pFill.color = mid
             pFill.alpha = alpha
             pFill.style = Paint.Style.STROKE
-            pFill.strokeWidth = 30f
+            pFill.strokeWidth = 35f
             pFill.strokeCap = Paint.Cap.ROUND
             pFill.strokeJoin = Paint.Join.ROUND
             fillPath.reset()
@@ -2976,11 +3004,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val elbowZ = -sqrt(max(0f, 79f * 79f - upperLen * upperLen))
         val handZ = elbowZ + sqrt(max(0f, 79f * 79f - foreLen * foreLen))
         val bendAt = upperLen / (upperLen + foreLen)
+        smoothPath()
         shoulderSide = side
         armFill(c, tex, sx, sy, side)
-        drawTube(c, tex, 43f, 36f, 20f, true) { u ->
+        drawTube(c, tex, 43f, 40f, 20f, true) { u ->
             val z = if (u < bendAt) elbowZ * (u / bendAt) else elbowZ + (handZ - elbowZ) * ((u - bendAt) / (1f - bendAt))
-            (260f / (260f - z)).coerceIn(0.96f, 1.05f)   // only a hint of depth, so joints never thin out
+            (260f / (260f - z)).coerceIn(1f, 1.05f)   // only a hint of depth, so joints never thin out
         }
 
         // glove and cuff turn with the forearm
