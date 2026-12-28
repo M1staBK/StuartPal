@@ -7,9 +7,9 @@ object Spec {
     const val HY = 117.00f            // eye centre y
     const val HRY = 58.80f            // eye radius
     const val IRIS = 41.70f
-    const val SHOULDER_Y = 270.0f
+    const val SHOULDER_Y = 276.0f
     const val HIP_Y = 420.0f
-    const val ARM_LAT = 115.0f
+    const val ARM_LAT = 136.0f
     const val LEG_LAT = 40.5f
     const val AXIS = 162.0f
     const val MOUTH_Y = 228.3f
