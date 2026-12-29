@@ -2696,6 +2696,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         noFront = watching
         turnFarSd = if (nearFront && !fromBehind) farSd else 0f
         curBody = body
+        mirrorLight = fi >= 38                  // frames 38..45 are the mirrored left-side views
         val farBefore = watching || profile || (!armsOver && !fromBehind)
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
         // facing us or facing away, every pose is layered like the wave: the whole arm behind the torso first
@@ -2921,6 +2922,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var noFront = false
     private var armFar = false
     private var keepFront = false
+    private var mirrorLight = false
+    private val flipCache = HashMap<Bitmap, Bitmap>()
+
+    private fun flippedLight(b: Bitmap): Bitmap = flipCache.getOrPut(b) {
+        Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { setScale(-1f, 1f) }, false)
+    }
     private var turnFarSd = 0f
     private var curBody: Bitmap? = null
 
@@ -2980,7 +2987,12 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (frontPass != over) return                        // each arm is painted once, in one piece
         c.save()
         if (!over) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, gx, gy, jx, jy, kx, ky, soft = over && armsOver)
+        if (over && side > 0f && state == S.BIT && bit == Bit.BANANA) {
+            // banana arm: starts just inside his side and bends once, gently (no knob at the elbow)
+            val lift = ((gy - ky - 30f) / 100f).coerceIn(0f, 1f)   // 1 = held up to admire, 0 = mouth or chest
+            paintArm(c, arm, gx - 24f, gy + 14f, gx + 76f * lift - 30f, gy + 54f - 34f * lift, kx, ky,
+                inFront = true, soft = true)
+        } else paintArm(c, arm, gx, gy, jx, jy, kx, ky, soft = over && armsOver)
         c.restore()
         if (over && !armsOver && w < 1f) curBody?.let { drawStrapOver(c, it, gx - Spec.AXIS) }
     }
@@ -3077,7 +3089,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun paintArm(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
                          straight: Boolean = false, inFront: Boolean = false, soft: Boolean = false) {
         val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
-        val tex = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
+        val tex0 = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
+        val tex = if (mirrorLight) flippedLight(tex0) else tex0   // lit from the same side as the mirrored body
         val glove = gloveBmp ?: run {
             val k = arm.width / 648f
             cleanGlove(Bitmap.createBitmap(arm, (281 * k).toInt(), (813 * k).toInt(), (90 * k).toInt(), (76 * k).toInt()))
