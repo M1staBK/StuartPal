@@ -2566,7 +2566,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val d = max(1f, hypot(dx, dy))
             val reach = min(d, 156f)
             dx /= d; dy /= d
-            val hx = sx + dx * reach
+            val hx = if (side > 0f) max(sx + dx * reach, sx + 18f) else sx + dx * reach
             val hy = syNow + dy * reach
             // two equal bones: the elbow sits out to the side of the line from shoulder to hand
             val bow = sqrt(max(0f, 79f * 79f - reach * reach / 4f)) + 6f
@@ -2579,9 +2579,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val extra = (ex - sx) * side - 20f
             if (extra > 0f) { ex -= side * extra; ey += extra * 0.5f }
             armFar = false
-            frontPass = false; drawSleeve(c, arm, sx, syNow, ex, ey, hx, hy)
+            keepFront = true
             frontPass = true; drawSleeve(c, arm, sx, syNow, ex, ey, hx, hy)
             frontPass = false
+            keepFront = false
         }
     }
 
@@ -2919,6 +2920,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private var frontPass = false           // second pass: arms that cross in front of him
     private var noFront = false
     private var armFar = false
+    private var keepFront = false
     private var turnFarSd = 0f
     private var curBody: Bitmap? = null
 
@@ -2974,11 +2976,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val jx = mix(ex + leanX, elbowX, w); val jy = mix(ey + leanY, elbowY, w)
         val kx = mix(hx + leanX, handX, w); val ky = mix(hy + leanY, handY, w)
         val onHim = abs(kx - leanX - Spec.AXIS) < halfBody(ky - leanY) + 8f
-        val over = !noFront && onHim && (armsOver || !armFar)
+        val over = !noFront && (keepFront || (onHim && (armsOver || !armFar)))
         if (frontPass != over) return                        // each arm is painted once, in one piece
         c.save()
         if (!over) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, gx, gy, jx, jy, kx, ky, over && armsOver)
+        paintArm(c, arm, gx, gy, jx, jy, kx, ky, soft = over && armsOver)
         c.restore()
         if (over && !armsOver && w < 1f) curBody?.let { drawStrapOver(c, it, gx - Spec.AXIS) }
     }
@@ -3073,7 +3075,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** The arm itself: round at the shoulder and elbow, glove on the wrist. */
     private fun paintArm(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
-                         straight: Boolean = false, inFront: Boolean = false) {
+                         straight: Boolean = false, inFront: Boolean = false, soft: Boolean = false) {
         val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
         val tex = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
         val glove = gloveBmp ?: run {
@@ -3091,11 +3093,17 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             pathCurve(ex, ey, hx, hy, 30)
         } else {
             // one continuous rubber curve from shoulder to hand, pulled towards the elbow: no crease, no fold
-            if (inFront) pathStart(sx, sy) else {
+            if (inFront) pathStart(sx, sy) else if (soft) {
+                // crossing in front: the root still grows out of his side, from below if the arm goes up, from above if down
+                val lead = ((sy - ey) / 30f).coerceIn(-1f, 1f) * 14f
+                pathStart(sx - side * 32f, sy + lead)
+                pathCurve(sx - side * 12f, sy + lead * 0.85f, sx, sy, 8)
+            } else {
                 pathStart(sx - side * 26f, sy - 14f)
                 pathCurve(sx - side * 6f, sy - 8f, sx, sy, 8)
             }
-            pathCubic(lerp(sx, ex, 0.72f), lerp(sy, ey, 0.72f), lerp(hx, ex, 0.72f), lerp(hy, ey, 0.72f), hx, hy, 30)
+            if (soft) pathCurve(ex, ey, hx, hy, 30)          // one soft bend, no elbow knob
+            else pathCubic(lerp(sx, ex, 0.72f), lerp(sy, ey, 0.72f), lerp(hx, ex, 0.72f), lerp(hy, ey, 0.72f), hx, hy, 30)
         }
         smoothPath()
         c.save()
@@ -3174,7 +3182,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (facing && frontPass != over) return              // rubbing his eye: the whole arm is in front, unbroken
         c.save()
         if (facing && !over) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY, facing)
+        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY, soft = facing)
         c.restore()
     }
 
