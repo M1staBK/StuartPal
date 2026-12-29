@@ -2686,8 +2686,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         armCs = cs
         val farBefore = watching || profile || (!armsOver && !fromBehind)
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
-        if (farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
-        if (nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+        // facing us or facing away, every pose is layered like the wave: the whole arm behind the torso first
+        val sideOn = abs(cs) < 0.6f
+        if (farBefore || !sideOn) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
+        if (nearBefore || !sideOn) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = true)
         c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
         drawEye(c, fi, if (flip) -1f else 1f, ay)
@@ -2696,8 +2698,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
         drawHorn(c, fi, psi)
-        if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
-        if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+        if (sideOn) {
+            if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
+            if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+        } else if (armsOver && !watching) {       // hands that cross him: only the part away from the shoulder, on top
+            frontPass = true
+            drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
+            drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+            frontPass = false
+        }
         c.restore()
         c.restore()
         bp.colorFilter = null
@@ -2866,6 +2875,31 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val bodyOutline = Path()
     private var bentBody = false            // true while the laugh rig is bending him
     private var tubeFrom = 0f               // paint the arm only from this far along
+    private var frontPass = false           // second pass: the arm again, but only where it lies across the torso
+    private val handSpine = Path()
+    private val handBand = Path()
+    private val pBand = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 56f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+
+    /** Keep only the hand end of the arm path that was just built, so the shoulder stays behind the torso. */
+    private fun clipToHandEnd(c: Canvas) {
+        val from = pathL[pathN - 1] * 0.45f
+        handSpine.reset()
+        var started = false
+        for (i in 0 until pathN) {
+            if (pathL[i] < from) continue
+            if (started) handSpine.lineTo(pathX[i], pathY[i]) else handSpine.moveTo(pathX[i], pathY[i])
+            started = true
+        }
+        pBand.getFillPath(handSpine, handBand)
+        c.clipPath(handBand)
+    }
+
+    /** Behind the torso: only what sticks out past it. In front: only what lies on it. */
+    private fun clipArm(c: Canvas, rootX: Float, rootY: Float) {
+        traceBody()
+        if (!frontPass) { c.clipOutPath(bodyOutline); return }
+        c.clipPath(bodyOutline)
+    }
 
     private fun halfBody(y: Float): Float {
         if (y <= 385f) return 117f
@@ -2912,11 +2946,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val handX = elbowX + (hx - elbowX) * short
         val handY = elbowY + (hy - elbowY) * short
 
-        // painted exactly once: a second pass starting at the elbow left a dark seam there
-        val crosses = abs(handX - leanX - Spec.AXIS) < halfBody(handY - leanY) + 16f
         c.save()
-        if (!crosses) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY, inFront = crosses)
+        clipArm(c, rootX, rootY)
+        paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY)
         c.restore()
     }
 
@@ -3040,6 +3072,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             pathCubic(lerp(sx, ex, 0.72f), lerp(sy, ey, 0.72f), lerp(hx, ex, 0.72f), lerp(hy, ey, 0.72f), hx, hy, 30)
         }
         smoothPath()
+        c.save()
+        if (frontPass) clipToHandEnd(c)
         shoulderSide = side
         armFill(c, tex, sx, sy, side)
         drawTube(c, tex, 43f, 40f, 20f, !straight)        // same thickness all the way, so the elbow never puffs up
@@ -3060,6 +3094,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.drawRoundRect(rf, 5f, 5f, pCuff)
         rf.set(-12f, -16.5f, 4f, -14f)
         c.drawRoundRect(rf, 1.2f, 1.2f, pCuffShine)
+        c.restore()
         c.restore()
     }
 
@@ -3107,15 +3142,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val elbowY = lerp(sy + 78f, sy + 14f, a)
         val handX = lerp(sx + side * 16f, if (near) ex - rx * 0.5f + rub else ex + rx * 0.5f - rub, a)
         val handY = lerp(sy + 156f, Spec.HY + Spec.HRY * 0.45f, a)
-        if (!near) {      // the far arm is one solid straight limb, joined on his torso
-            val x0 = lerp(sx, 262f, a)
-            val y0 = lerp(sy, 292f, a)
-            paintArm(c, arm, x0, y0, (x0 + handX) / 2f, (y0 + handY) / 2f, handX, handY, straight = true)
-            return
-        }
         c.save()
-        if (a <= 0.3f) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY, inFront = a > 0.3f)
+        if (abs(armCs) >= 0.6f) clipArm(c, sx, sy)
+        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY)
         c.restore()
     }
 
