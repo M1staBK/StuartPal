@@ -2578,7 +2578,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             // elbows stay as close to his sides as when idle; the extra bend goes downwards
             val extra = (ex - sx) * side - 20f
             if (extra > 0f) { ex -= side * extra; ey += extra * 0.5f }
-            drawSleeve(c, arm, sx, syNow, ex, ey, hx, hy)
+            armFar = false
+            frontPass = false; drawSleeve(c, arm, sx, syNow, ex, ey, hx, hy)
+            frontPass = true; drawSleeve(c, arm, sx, syNow, ex, ey, hx, hy)
+            frontPass = false
         }
     }
 
@@ -2725,7 +2728,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** Redraw just the denim around the shoulder, so the arm comes out from under the strap. */
     private fun drawStrapOver(c: Canvas, body: Bitmap, dx: Float) {
-        if (noArms) return
+        if (noArms || suited) return
         c.save()
         clipPath.reset()
         clipPath.addCircle(Spec.AXIS + dx, Spec.SHOULDER_Y - 24f, 40f, Path.Direction.CW)
@@ -2975,7 +2978,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (frontPass != over) return                        // each arm is painted once, in one piece
         c.save()
         if (!over) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, gx, gy, jx, jy, kx, ky)
+        paintArm(c, arm, gx, gy, jx, jy, kx, ky, over && armsOver)
         c.restore()
         if (over && !armsOver && w < 1f) curBody?.let { drawStrapOver(c, it, gx - Spec.AXIS) }
     }
@@ -3162,8 +3165,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val near = side < 0f
         val sx = Spec.AXIS + side * Spec.ARM_LAT
         val sy = Spec.SHOULDER_Y
-        val elbowX = lerp(sx + side * 8f, sx + side * 40f, a)
-        val elbowY = lerp(sy + 78f, sy + 52f, a)
+        val elbowX = lerp(sx + side * 8f, sx + side * 34f, a)
+        val elbowY = lerp(sy + 78f, sy - 40f, a)
         val handX = lerp(sx + side * 16f, if (near) ex - rx * 0.5f + rub else ex + rx * 0.5f - rub, a)
         val handY = lerp(sy + 156f, Spec.HY + Spec.HRY * 0.45f, a)
         val facing = abs(armCs) >= 0.6f
@@ -3171,7 +3174,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (facing && frontPass != over) return              // rubbing his eye: the whole arm is in front, unbroken
         c.save()
         if (facing && !over) { traceBody(); c.clipOutPath(bodyOutline) }
-        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY)
+        paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY, facing)
         c.restore()
     }
 
@@ -3437,9 +3440,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             c.clipOutPath(goggle)
         }
         c.scale(p, p, Spec.AXIS, 50f)
+        val head = if (abs(psi) <= PI_F / 2f) rad(Spec.YAWS[fi]) else psi   // same angle as the body frame
         // far tufts first, so nearer ones overlap them
-        for (tuft in wigTufts.sortedBy { it[1] * cos(rad(it[0]) + psi) }) {
-            val turn = rad(tuft[0]) + psi
+        for (tuft in wigTufts.sortedBy { it[1] * cos(rad(it[0]) + head) }) {
+            val turn = rad(tuft[0]) + head
             val depth = tuft[1] * cos(turn)
             if ((depth < -1f) != behind) continue
             val x = Spec.AXIS + tuft[1] * sin(turn)
@@ -3447,7 +3451,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             val size = tuft[3] / 32f
             c.save()
             c.translate(x, y)
-            c.rotate(Math.toDegrees(atan2(y - 75f, x - Spec.AXIS).toDouble()).toFloat())
+            c.rotate(Math.toDegrees(atan2(tuft[2] - 75f, tuft[1] * sin(rad(tuft[0]))).toDouble()).toFloat())
             c.scale(size, size)
             rf.set(-52f, -52f, 52f, 52f)
             c.drawBitmap(tuftBmps[((tuft[0] + tuft[2]).toInt()) % 3], null, rf, wigPaint)
