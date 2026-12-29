@@ -1324,6 +1324,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (l === armA || l === armB) l.drive(e, cl, cf, bend, dt) else l.set(e, cl, cf, dt * 14f, bend)
     }
 
+    private var yawV = 0f
+
     private fun animate(dt: Float) {
         armsOver = false
         reachL.on = false; reachR.on = false
@@ -1354,7 +1356,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             state == S.TAUNT -> sin(t * 5f) * 16f
             else -> 0f
         }
-        yaw = lerp(yaw, ty, dt * (if (state == S.WATCH || ty > 100f || abs(yaw) > 100f) 4.5f else 9f))
+        val yw = if (state == S.WATCH || ty > 100f || abs(yaw) > 100f) 7f else 13f
+        val yh = min(dt, 0.033f)                      // spring: eases in and out, no snap at the start of a turn
+        yawV += (yw * yw * (ty - yaw) - 2f * yw * yawV) * yh
+        yaw += yawV * yh
         val psi = rad(abs(yaw))
         val side = sin(psi)
 
@@ -1668,9 +1673,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 val lw = if (run) 38f else 26f
                 pose(armA, s * aw, 0.25f, 1f, dt); pose(armB, -s * aw, 0.25f, 1f, dt)
                 pose(legA, s * lw, 0.15f, 1f, dt); pose(legB, -s * lw, 0.15f, 1f, dt)
-                tLA = max(0f, s) * (if (run) 14f else 9f); tLB = max(0f, -s) * (if (run) 14f else 9f)
+                tLA = max(0f, s) * s * (if (run) 14f else 9f); tLB = max(0f, -s) * -s * (if (run) 14f else 9f)
                 tRock = s * (if (run) 4f else 2f) * (1f - side)
-                tBob = abs(s) * (if (run) 7f else 4f)
+                tBob = s * s * (if (run) 7f else 4f)      // rounded bounce, no sharp corner
             }
             else -> {
                 pose(armA, 5f + sin(t * 1.6f) * 2f, 1f, 0f, dt); pose(armB, 5f + sin(t * 1.6f + 1f) * 2f, 1f, 0f, dt)
@@ -1704,7 +1709,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             armB.lag = armB.rot(psiArm, 0f, 1f); armB.lagV = 0f
             val lift = if (back) 24f else 16f
             liftA = max(0f, g) * lift; liftB = max(0f, -g) * lift
-            if (back) yaw = g * 16f                            // hips swing as each foot reaches behind
+            if (back) { yaw = g * 16f; yawV = 0f }                            // hips swing as each foot reaches behind
             bob = 0f; rock = 0f                     // the whole body waddles together instead
         }
         sitAmt = lerp(sitAmt, tSit, dt * 8f)
@@ -1932,7 +1937,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
 
     private val ER = Spec.HRY
-    private val LEFT_K = 48f / 84f      // a left turn of 84 "app degrees" is the left-turning sprite at -48 (the mirror image of 84 to the right)
+    private val LEFT_K = 1f             // left frames go to -90, so both directions show the same true side view
     private val pBase = paint(0xFF26262C.toInt())
     private val pSclera = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
@@ -2701,6 +2706,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (sideOn) {
             if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
             if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
+            drawStrapOver(c, body, nearSd * Spec.ARM_LAT * cs)
         } else if (!watching) {                   // any hand lying over him comes to the front, in every animation
             frontPass = true
             drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
@@ -2712,6 +2718,35 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         bp.colorFilter = null
         if (couchAmt > 0.01f) drawCouch(c)
         drawFx(c, m)
+    }
+
+    /** Redraw just the denim around the shoulder, so the arm comes out from under the strap. */
+    private fun drawStrapOver(c: Canvas, body: Bitmap, dx: Float) {
+        if (noArms) return
+        c.save()
+        clipPath.reset()
+        clipPath.addCircle(Spec.AXIS + dx, Spec.SHOULDER_Y - 24f, 40f, Path.Direction.CW)
+        c.clipPath(clipPath)
+        c.drawBitmap(denimOf(body), null, full, bp)
+        c.restore()
+    }
+
+    private val denimCache = object : LinkedHashMap<Bitmap, Bitmap>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Bitmap, Bitmap>?) = size > 6
+    }
+
+    private fun denimOf(src: Bitmap): Bitmap = denimCache[src] ?: run {
+        val w = src.width
+        val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        for (i in px.indices) {
+            val col = px[i]
+            val r = (col shr 16) and 0xFF
+            val b = col and 0xFF
+            if (b <= r + 12) px[i] = 0            // keep only the blue cloth
+        }
+        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).also { denimCache[src] = it }
     }
 
     /** The turn-around sprite closest to [yaw] degrees (the frames are not evenly spaced: every 5 degrees up to 90, then every 10 round to his back). */
@@ -2925,7 +2960,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
      */
     private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float) {
         // turned sideways the shoulder really is in front of him, so the move is drawn as given
-        if (abs(armCs) < 0.6f) { paintArm(c, arm, sx, sy, ex, ey, hx, hy); return }
+        if (abs(armCs) < 0.6f) { paintArm(c, arm, sx, sy - 14f, ex, ey, hx, hy); return }
         val side = if (sx < Spec.AXIS) -1f else 1f
         // no move may drag the shoulder in toward his face
         val restX = Spec.AXIS + side * Spec.ARM_LAT
@@ -3026,11 +3061,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             pRim.color = tex.getPixel(tex.width * (if (col == 0) 6 else 93) / 100, tex.height / 2)
             c.drawPath(rimPath, pRim)
         }
-        rimPath.reset()                                  // close the rounded start
-        for (col in 0..MESH_W) {
-            if (col == 0) rimPath.moveTo(meshV[0], meshV[1]) else rimPath.lineTo(meshV[col * 2], meshV[col * 2 + 1])
-        }
-        c.drawPath(rimPath, pRim)
     }
 
     /** The glove cut-out has some arm skin round its edge: clear those yellow pixels. */
