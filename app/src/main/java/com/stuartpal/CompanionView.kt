@@ -2701,7 +2701,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (sideOn) {
             if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
             if (!nearBefore) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
-        } else if (armsOver && !watching) {       // hands that cross him: only the part away from the shoulder, on top
+        } else if (!watching) {                   // any hand lying over him comes to the front, in every animation
             frontPass = true
             drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
             drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
@@ -2946,6 +2946,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val handX = elbowX + (hx - elbowX) * short
         val handY = elbowY + (hy - elbowY) * short
 
+        if (frontPass && abs(handX - leanX - Spec.AXIS) >= halfBody(handY - leanY) + 8f) return
         c.save()
         clipArm(c, rootX, rootY)
         paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY)
@@ -3138,8 +3139,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val near = side < 0f
         val sx = Spec.AXIS + side * Spec.ARM_LAT
         val sy = Spec.SHOULDER_Y
-        val elbowX = lerp(sx + side * 8f, sx + side * 12f, a)
-        val elbowY = lerp(sy + 78f, sy + 14f, a)
+        val elbowX = lerp(sx + side * 8f, sx + side * 40f, a)
+        val elbowY = lerp(sy + 78f, sy + 52f, a)
         val handX = lerp(sx + side * 16f, if (near) ex - rx * 0.5f + rub else ex + rx * 0.5f - rub, a)
         val handY = lerp(sy + 156f, Spec.HY + Spec.HRY * 0.45f, a)
         c.save()
