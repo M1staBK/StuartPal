@@ -1716,8 +1716,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         shift = lerp(shift, tShift, dt * 10f)
         couchAmt = if (state == S.WATCH) min(1f, couchAmt + dt * 1.6f) else max(0f, couchAmt - dt * 2.5f)
         zoom = if (state == S.BIT && bit == Bit.TAPGLASS) approachAt(stateT) else max(0f, zoom - dt * 3f)
-        bananaAmt = lerp(bananaAmt, if ((state == S.BIT && bit == Bit.BANANA && stateT > 0.5f) ||
-            (hasBanana && (state == S.IDLE || state == S.WALK || state == S.LOOK || state == S.SIT))) 1f else 0f, min(1f, dt * 10f))
+        bananaAmt = lerp(bananaAmt, if (abs(yaw) < 40f && ((state == S.BIT && bit == Bit.BANANA && stateT > 0.5f) ||
+            (hasBanana && (state == S.IDLE || state == S.WALK || state == S.LOOK || state == S.SIT)))) 1f else 0f, min(1f, dt * 10f))
         updateReach(reachL, dt); updateReach(reachR, dt)
         morph = approach(morph, if (transformed || purpleAntic) 1f else 0f, dt / 0.85f)
         flush = lerp(flush, if (state == S.TANTRUM) 1f else 0f, min(1f, dt * 3f))
@@ -2689,6 +2689,9 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         // seen from behind both are in front; on the couch both are behind him (the couch covers them)
         val profile = abs(cs) < 0.65f
         armCs = cs
+        noFront = watching
+        turnFarSd = if (nearFront && !fromBehind) farSd else 0f
+        curBody = body
         val farBefore = watching || profile || (!armsOver && !fromBehind)
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
         // facing us or facing away, every pose is layered like the wave: the whole arm behind the torso first
@@ -2910,32 +2913,13 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val bodyOutline = Path()
     private var bentBody = false            // true while the laugh rig is bending him
     private var tubeFrom = 0f               // paint the arm only from this far along
-    private var frontPass = false           // second pass: the arm again, but only where it lies across the torso
-    private val handSpine = Path()
-    private val handBand = Path()
-    private val pBand = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 56f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private var frontPass = false           // second pass: arms that cross in front of him
+    private var noFront = false
+    private var armFar = false
+    private var turnFarSd = 0f
+    private var curBody: Bitmap? = null
 
-    /** Keep only the hand end of the arm path that was just built, so the shoulder stays behind the torso. */
-    private fun clipToHandEnd(c: Canvas) {
-        val from = pathL[pathN - 1] * 0.45f
-        handSpine.reset()
-        var started = false
-        for (i in 0 until pathN) {
-            if (pathL[i] < from) continue
-            if (started) handSpine.lineTo(pathX[i], pathY[i]) else handSpine.moveTo(pathX[i], pathY[i])
-            started = true
-        }
-        pBand.getFillPath(handSpine, handBand)
-        c.clipPath(handBand)
-    }
-
-    /** Behind the torso: only what sticks out past it. In front: only what lies on it. */
-    private fun clipArm(c: Canvas, rootX: Float, rootY: Float) {
-        traceBody()
-        if (!frontPass) { c.clipOutPath(bodyOutline); return }
-        c.clipPath(bodyOutline)
-    }
-
+    private fun mix(a: Float, b: Float, k: Float) = a + (b - a) * k
     private fun halfBody(y: Float): Float {
         if (y <= 385f) return 117f
         val q = ((y - 385f) / 67f).coerceAtMost(1f)
@@ -2961,6 +2945,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun drawSleeve(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float) {
         // turned sideways the shoulder really is in front of him, so the move is drawn as given
         if (abs(armCs) < 0.6f) { paintArm(c, arm, sx, sy - 14f, ex, ey, hx, hy); return }
+        val w = smoothStep((abs(armCs) - 0.6f) / 0.32f)
         val side = if (sx < Spec.AXIS) -1f else 1f
         // no move may drag the shoulder in toward his face
         val restX = Spec.AXIS + side * Spec.ARM_LAT
@@ -2981,11 +2966,18 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val handX = elbowX + (hx - elbowX) * short
         val handY = elbowY + (hy - elbowY) * short
 
-        if (frontPass && abs(handX - leanX - Spec.AXIS) >= halfBody(handY - leanY) + 8f) return
+        // turning: glide between the facing arm and the side-view arm, so the shoulder never jumps
+        val gx = mix(sx + leanX, rootX, w); val gy = mix(sy - 14f + leanY, rootY, w)
+        val jx = mix(ex + leanX, elbowX, w); val jy = mix(ey + leanY, elbowY, w)
+        val kx = mix(hx + leanX, handX, w); val ky = mix(hy + leanY, handY, w)
+        val onHim = abs(kx - leanX - Spec.AXIS) < halfBody(ky - leanY) + 8f
+        val over = !noFront && onHim && (armsOver || !armFar)
+        if (frontPass != over) return                        // each arm is painted once, in one piece
         c.save()
-        clipArm(c, rootX, rootY)
-        paintArm(c, arm, rootX, rootY, elbowX, elbowY, handX, handY)
+        if (!over) { traceBody(); c.clipOutPath(bodyOutline) }
+        paintArm(c, arm, gx, gy, jx, jy, kx, ky)
         c.restore()
+        if (over && !armsOver && w < 1f) curBody?.let { drawStrapOver(c, it, gx - Spec.AXIS) }
     }
 
     /** Even out the path points, then relax the corners. Both ends stay where they are. */
@@ -3104,7 +3096,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         }
         smoothPath()
         c.save()
-        if (frontPass) clipToHandEnd(c)
+
         shoulderSide = side
         armFill(c, tex, sx, sy, side)
         drawTube(c, tex, 43f, 40f, 20f, !straight)        // same thickness all the way, so the elbow never puffs up
@@ -3130,6 +3122,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     private fun drawArm(c: Canvas, l: Limb, sd: Float, dx: Float, psi: Float, arm: Bitmap) {
+        armFar = sd == turnFarSd
         if (noArms) return
         if (l === armA && state == S.BIT && bit == Bit.TAPGLASS && stateT > 1.7f && stateT < 5f) { drawKnockArm(c, sd, dx, arm); return }
         val r = if (l === armA) reachL else if (l === armB) reachR else null
@@ -3173,8 +3166,11 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val elbowY = lerp(sy + 78f, sy + 52f, a)
         val handX = lerp(sx + side * 16f, if (near) ex - rx * 0.5f + rub else ex + rx * 0.5f - rub, a)
         val handY = lerp(sy + 156f, Spec.HY + Spec.HRY * 0.45f, a)
+        val facing = abs(armCs) >= 0.6f
+        val over = !noFront && abs(handX - Spec.AXIS) < halfBody(handY) + 8f
+        if (facing && frontPass != over) return              // rubbing his eye: the whole arm is in front, unbroken
         c.save()
-        if (abs(armCs) >= 0.6f) clipArm(c, sx, sy)
+        if (facing && !over) { traceBody(); c.clipOutPath(bodyOutline) }
         paintArm(c, arm, sx, sy, elbowX, elbowY, handX, handY)
         c.restore()
     }
@@ -3466,14 +3462,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (sc < 0.12f) return
         val mcx = Spec.MOUTH_CX[fi]
         val w = 88f * mouthW
+        val wide = max(sc, 0.34f)                              // side view: a readable half smile, never a stray sliver
+        val room = (113f - w / 2f * wide).coerceAtLeast(0f)
         val s = mouthS.coerceIn(-1f, 1f)
         val o = mouthO.coerceIn(0f, 1f)
         val yc = -s * 13f                                      // mouth corners rise when smiling
         val um = 5f * s - o * 4f                               // middle of the upper lip
         val lm = um + 3f + o * 52f + max(0f, s) * 9f * o       // middle of the lower lip
         c.save()
-        c.translate(mcx, Spec.MOUTH_Y)
-        c.scale(sc, 1f)
+        c.translate(mcx.coerceIn(Spec.AXIS - room, Spec.AXIS + room), Spec.MOUTH_Y)
+        c.scale(wide, 1f)
         mp.reset()
         mp.moveTo(-w / 2f, yc)
         mp.quadTo(0f, 2f * um - yc, w / 2f, yc)
