@@ -83,6 +83,11 @@ object Icons {
             "follow" -> { l(9f, 12f, 9f, 3f); l(9f, 3f, 12f, 3f, 12f, 11f, 18f, 13f, 17f, 21f, 9f, 21f, 4f, 14f, 6f, 13f, 9f, 16f, 9f, 12f) }
             "suit" -> { l(8f, 3f, 3f, 7f, 3f, 21f, 21f, 21f, 21f, 7f, 16f, 3f); l(8f, 3f, 12f, 14f, 16f, 3f); l(9f, 6f, 15f, 10f, 15f, 6f, 9f, 10f, 9f, 6f) }
             "party" -> { l(12f, 4f, 5f, 21f, 19f, 21f, 12f, 4f); l(9f, 12f, 15f, 14f); l(7f, 17f, 16f, 19f); c.drawCircle(12f, 3f, 2f, fill) }
+            "crown" -> l(3f, 19f, 3f, 7f, 8f, 12f, 12f, 4f, 16f, 12f, 21f, 7f, 21f, 19f, 3f, 19f)
+            "chef" -> { l(7f, 13f, 7f, 21f, 17f, 21f, 17f, 13f); c.drawCircle(7f, 9f, 4f, line); c.drawCircle(12f, 7f, 4.5f, line); c.drawCircle(17f, 9f, 4f, line) }
+            "wizard" -> { l(2f, 20f, 22f, 20f); l(6f, 20f, 13f, 3f, 18f, 20f); c.drawCircle(12f, 14f, 1.5f, fill) }
+            "phones" -> { c.drawArc(4f, 4f, 20f, 22f, 180f, 180f, false, line); c.drawRoundRect(3f, 13f, 7f, 20f, 2f, 2f, line); c.drawRoundRect(17f, 13f, 21f, 20f, 2f, 2f, line) }
+            "scarf" -> { c.drawRoundRect(4f, 5f, 20f, 10f, 2f, 2f, line); l(13f, 10f, 13f, 21f, 18f, 21f, 18f, 10f) }
             "hide" -> { val p = Path().apply { moveTo(3f, 12f); cubicTo(7f, 5f, 17f, 5f, 21f, 12f); cubicTo(17f, 19f, 7f, 19f, 3f, 12f) }; c.drawPath(p, line); c.drawCircle(12f, 12f, 3f, line); l(4f, 20f, 20f, 4f) }
         }
         c.restore()

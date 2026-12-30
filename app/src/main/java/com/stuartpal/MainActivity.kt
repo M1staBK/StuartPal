@@ -207,9 +207,8 @@ class MainActivity : Activity() {
         model.wear(worn)
         for ((id, name) in Cosmetics.ALL) tile(wardrobe, id, name) { b ->
             if (!worn.remove(id)) {
+                if (id in Cosmetics.HEAD) worn.removeAll(Cosmetics.HEAD)   // one hat at a time
                 worn.add(id)
-                if (id == "santa") worn.remove("party")          // one hat at a time
-                if (id == "party") worn.remove("santa")
             }
             for (i in 0 until wardrobe.childCount) wardrobe.getChildAt(i).alpha = if (Cosmetics.ALL[i].first in worn) 1f else 0.35f
             prefs.edit().putString("cosmetics", worn.joinToString(",")).apply()
