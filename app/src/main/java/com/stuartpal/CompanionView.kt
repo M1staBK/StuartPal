@@ -2983,15 +2983,16 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val jx = mix(ex + leanX, elbowX, w); val jy = mix(ey + leanY, elbowY, w)
         val kx = mix(hx + leanX, handX, w); val ky = mix(hy + leanY, handY, w)
         val onHim = abs(kx - leanX - Spec.AXIS) < halfBody(ky - leanY) + 8f
-        val over = !noFront && (keepFront || (onHim && (armsOver || !armFar)))
+        val eating = !noFront && side > 0f && state == S.BIT && bit == Bit.BANANA && ky < gy + 30f
+        val over = eating || (!noFront && (keepFront || (onHim && (armsOver || !armFar))))
         if (frontPass != over) return                        // each arm is painted once, in one piece
         c.save()
         if (!over) { traceBody(); c.clipOutPath(bodyOutline) }
-        if (over && side > 0f && state == S.BIT && bit == Bit.BANANA) {
-            // banana arm: starts just inside his side and bends once, gently (no knob at the elbow)
+        if (eating) {
+            // banana arm: the whole arm, shoulder -> wide rounded elbow -> hand
             val lift = ((gy - ky - 30f) / 100f).coerceIn(0f, 1f)   // 1 = held up to admire, 0 = mouth or chest
-            paintArm(c, arm, gx - 24f, gy + 14f, gx + 76f * lift - 30f, gy + 54f - 34f * lift, kx, ky,
-                inFront = true, soft = true)
+            paintArm(c, arm, gx - 6f, gy - 24f, gx, gy, kx, ky, via = floatArrayOf(
+                gx + 46f + 8f * lift, gy + 30f - 10f * lift, kx + 72f - 18f * lift, mix(gy + 100f, ky + 73f, lift)))
         } else paintArm(c, arm, gx, gy, jx, jy, kx, ky, soft = over && armsOver)
         c.restore()
         if (over && !armsOver && w < 1f) curBody?.let { drawStrapOver(c, it, gx - Spec.AXIS) }
@@ -3087,7 +3088,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     /** The arm itself: round at the shoulder and elbow, glove on the wrist. */
     private fun paintArm(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
-                         straight: Boolean = false, inFront: Boolean = false, soft: Boolean = false) {
+                         straight: Boolean = false, inFront: Boolean = false, soft: Boolean = false, via: FloatArray? = null) {
         val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
         val tex0 = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
         val tex = if (mirrorLight) flippedLight(tex0) else tex0   // lit from the same side as the mirrored body
@@ -3106,7 +3107,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             pathCurve(ex, ey, hx, hy, 30)
         } else {
             // one continuous rubber curve from shoulder to hand, pulled towards the elbow: no crease, no fold
-            if (inFront) pathStart(sx, sy) else if (soft) {
+            if (via != null) {
+                pathStart(sx - side * 22f, sy - 8f)
+                pathCurve(sx - side * 4f, sy - 6f, sx, sy, 8)
+            } else if (inFront) pathStart(sx, sy) else if (soft) {
                 // crossing in front: the root still grows out of his side, from below if the arm goes up, from above if down
                 val lead = ((sy - ey) / 30f).coerceIn(-1f, 1f) * 14f
                 pathStart(sx - side * 32f, sy + lead)
@@ -3115,7 +3119,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
                 pathStart(sx - side * 26f, sy - 14f)
                 pathCurve(sx - side * 6f, sy - 8f, sx, sy, 8)
             }
-            if (soft) pathCurve(ex, ey, hx, hy, 30)          // one soft bend, no elbow knob
+            if (via != null) pathCubic(via[0], via[1], via[2], via[3], hx, hy, 40)
+            else if (soft) pathCurve(ex, ey, hx, hy, 30)     // one soft bend, no elbow knob
             else pathCubic(lerp(sx, ex, 0.72f), lerp(sy, ey, 0.72f), lerp(hx, ex, 0.72f), lerp(hy, ey, 0.72f), hx, hy, 30)
         }
         smoothPath()
