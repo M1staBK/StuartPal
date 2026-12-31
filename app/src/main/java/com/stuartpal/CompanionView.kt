@@ -1968,6 +1968,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val tongueMesh = TongueMesh()
     private var wearing: List<Wearable> = emptyList()
     private var suited = false
+    private var layers = listOf<String>()
+    private var cloth: Pair<Int, Int>? = null
     private var partying = false
     private var armWhite: Bitmap? = null
     private var legWhite: Bitmap? = null
@@ -1996,11 +1998,15 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     }
 
     /** The same art with its colour taken out and lifted to white, so sleeves keep their shading. */
-    private fun whitened(src: Bitmap): Bitmap {
+    private fun whitened(src: Bitmap, rgb: Int? = null, mean: Float = 190f): Bitmap {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val row = floatArrayOf(0.17f, 0.56f, 0.06f, 0f, 112f)
         val m = FloatArray(20)
         for (r in 0..2) row.copyInto(m, r * 5)
+        if (rgb != null) for (r in 0..2) {                 // dye the cloth, keep his shading
+            val k = ((rgb shr (16 - 8 * r)) and 0xFF) / mean
+            m[r * 5] = 0.299f * k; m[r * 5 + 1] = 0.587f * k; m[r * 5 + 2] = 0.114f * k; m[r * 5 + 4] = 8f
+        }
         m[18] = 1f
         Canvas(out).drawBitmap(src, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = android.graphics.ColorMatrixColorFilter(m)
@@ -2010,7 +2016,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     fun wear(ids: Set<String>) {
         wearing = Cosmetics.ALL.map { it.first }.filter { it in ids }.mapNotNull { Cosmetics.make(it) }     // suit under hats
-        suited = "suit" in ids
+        layers = Cosmetics.ALL.map { it.first }.filter { it in ids && Wardrobe.has(it) }
+        cloth = layers.firstNotNullOfOrNull { Wardrobe.CLOTHES[it] }
+        suited = "suit" in ids || cloth != null
+        armWhite = null; legWhite = null
         partying = "party" in ids
         invalidate()
     }
@@ -2676,6 +2685,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         pLid.colorFilter = lidRed; pLidEdge.colorFilter = lidRed      // eyelids match the skin
 
         // far leg, near leg
+        if ("cape" in layers) Wardrobe.draw(c, context.assets, "capeb", fi)
         drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
         drawLeg(c, legA, sdA, sdA * Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
 
@@ -2710,6 +2720,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         drawMouth(c, fi)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
+        for (id in layers) Wardrobe.draw(c, context.assets, id, fi)
         drawHorn(c, fi, psi)
         if (sideOn) {
             if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
@@ -3090,7 +3101,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private fun paintArm(c: Canvas, arm: Bitmap, sx: Float, sy: Float, ex: Float, ey: Float, hx: Float, hy: Float,
                          straight: Boolean = false, inFront: Boolean = false, soft: Boolean = false, via: FloatArray? = null) {
         val skin = armTex ?: crossSection(arm, 287, 640, 83).also { armTex = it }
-        val tex0 = if (suited) armWhite ?: whitened(skin).also { armWhite = it } else skin
+        val tex0 = if (suited) armWhite ?: whitened(skin, cloth?.first).also { armWhite = it } else skin
         val tex = if (mirrorLight) flippedLight(tex0) else tex0   // lit from the same side as the mirrored body
         val glove = gloveBmp ?: run {
             val k = arm.width / 648f
@@ -3263,7 +3274,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     private fun drawLeg(c: Canvas, l: Limb, sd: Float, dx: Float, lift: Float, psi: Float, legBmp: Bitmap, shoe: Bitmap) {
         val denim = legTex ?: crossSection(legBmp, 272, 890, 105).also { legTex = it }
-        val tex = if (suited) legWhite ?: whitened(denim).also { legWhite = it } else denim
+        val tex = if (suited) legWhite ?: whitened(denim, cloth?.second, 85f).also { legWhite = it } else denim
         val sy = 1f - 0.6f * sitAmt
         val turn = l.rot(psi, 0f, sd)
         val a = rad(turn)

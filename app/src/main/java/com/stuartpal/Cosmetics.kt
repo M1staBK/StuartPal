@@ -13,10 +13,14 @@ internal interface Wearable {
 /** Every cosmetic. To add one: write a Wearable, then add a line to ALL and one to make(). */
 object Cosmetics {
     val ALL = listOf("suit" to "White suit", "santa" to "Santa hat", "party" to "Party hat",
-        "crown" to "Crown", "chef" to "Chef hat", "wizard" to "Wizard hat", "phones" to "Headphones", "scarf" to "Scarf")
+        "tux" to "Tuxedo", "hoodie" to "Hoodie", "jersey" to "Jersey", "space" to "Space suit", "cowboy" to "Cowboy",
+        "labcoat" to "Lab coat", "ninja" to "Ninja", "sailor" to "Sailor", "pyjama" to "Pyjamas", "varsity" to "Varsity",
+        "wizard" to "Wizard hat", "chef" to "Chef hat", "chain" to "Gold chain", "cape" to "Cape", "shades" to "Shades")
 
     /** Only one of these fits on his head at a time. */
-    val HEAD = setOf("santa", "party", "crown", "chef", "wizard", "phones")
+    val HEAD = setOf("santa", "party", "wizard", "chef", "cowboy")
+    /** And one set of clothes. */
+    val BODY = setOf("suit", "tux", "hoodie", "jersey", "space", "cowboy", "labcoat", "ninja", "sailor", "pyjama", "varsity")
 
     fun worn(saved: String?): Set<String> = (saved ?: "").split(',').filter { id -> ALL.any { it.first == id } }.toSet()
 
@@ -24,11 +28,6 @@ object Cosmetics {
         "santa" -> SantaHat()
         "suit" -> WhiteSuit()
         "party" -> PartyHat()
-        "crown" -> Crown()
-        "chef" -> ChefHat()
-        "wizard" -> WizardHat()
-        "phones" -> Headphones()
-        "scarf" -> Scarf()
         else -> null
     }
 }
