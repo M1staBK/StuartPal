@@ -113,7 +113,7 @@ internal class TongueMesh {
     private fun shade(u: Float, s: Float): Int = if (s + 0.16f * u > 0.58f) PINK else RED
 
     private companion object {
-        const val SIZE = 34f                    // length in mouth units, the same however wide the mouth is
+        const val SIZE = 24f                    // length in mouth units, the same however wide the mouth is
         const val RED = 0xFFFF5252.toInt()
         const val PINK = 0xFFFF8A80.toInt()
     }

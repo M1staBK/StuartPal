@@ -1349,7 +1349,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
             dancing && style == 9 -> 180f                      // booty shake: back to you
             dancing && style == 8 -> if (floor(beatClock * 2f).toInt() % 2 == 0) 22f else -22f
             state == S.TANTRUM -> sin(t * 6.5f) * 22f
-            dancing && style == 2 -> alt * 55f
+            dancing && style == 2 -> alt * 48f        // past 52 the left side swaps to mirrored frames
             dancing && style == 1 -> alt * 20f
             dancing && style == 4 -> alt * 25f
             dancing && style == 5 -> alt * 18f
@@ -2717,10 +2717,10 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         c.drawBitmap(under, null, full, bp)                               // solid filler: the body can never be see-through
         drawEye(c, fi, if (flip) -1f else 1f, ay)
         drawPart(c, body)
-        drawMouth(c, fi)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
         for (id in layers) Wardrobe.draw(c, context.assets, id, fi)
+        drawMouth(c, fi)
         drawHorn(c, fi, psi)
         if (sideOn) {
             if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
@@ -3511,7 +3511,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val um = 5f * s - o * 4f                               // middle of the upper lip
         val lm = um + 3f + o * 52f + max(0f, s) * 9f * o       // middle of the lower lip
         c.save()
-        c.translate(mcx.coerceIn(Spec.AXIS - room, Spec.AXIS + room), Spec.MOUTH_Y)
+        c.translate(mcx.coerceIn(Spec.AXIS - room, Spec.AXIS + room), Spec.MOUTH_Y - 9f * tongue)
         c.scale(wide, 1f)
         mp.reset()
         mp.moveTo(-w / 2f, yc)
