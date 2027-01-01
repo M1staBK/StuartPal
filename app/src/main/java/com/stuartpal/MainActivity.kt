@@ -214,7 +214,6 @@ class MainActivity : Activity() {
                 if (id in Cosmetics.HEAD) worn.removeAll { Cosmetics.base(it) in Cosmetics.HEAD }
                 if (id in Cosmetics.BODY) worn.removeAll { Cosmetics.base(it) in Cosmetics.BODY }
                 worn.add(if (next == 1) id else "$id$next")
-                if (kits != null) android.widget.Toast.makeText(this@MainActivity, "$name: ${kits[next - 1]}", android.widget.Toast.LENGTH_SHORT).show()
             }
             for (i in 0 until wardrobe.childCount) wardrobe.getChildAt(i).alpha =
                 if (worn.any { Cosmetics.base(it) == Cosmetics.ALL[i].first }) 1f else 0.35f

@@ -146,6 +146,32 @@ def render(job):
         m, th, d = shell(grow(1), mid, psi)
         col, on = outfit(name, th, Y)
         o.add(col, m & on, d)
+    if name == 'space':                                  # astronaut: bubble helmet, gold sun visor, life-support pack
+        bx = 162 - 108 * np.sin(psi); bw = 140 * abs(np.cos(psi)) + 62 * abs(np.sin(psi))
+        pack = back if np.cos(psi) > 0 else o
+        q = (X - bx) / bw
+        box = q ** 6 + ((Y - 322) / 78) ** 6 <= 1
+        pack.add(fill(214, 218, 228) * (1.02 - .3 * q)[..., None], box)
+        pack.add(fill(120, 126, 142), box & (np.abs(Y - 296) < 3))
+        for s, k in ((-.45, (214, 50, 56)), (.45, (52, 100, 210))): pack.add(fill(*k), (X - bx - s * bw) ** 2 + (Y - 272) ** 2 < 140)
+        e = ((X - 162) / 150) ** 2 + ((Y - 122) / 146) ** 2
+        glass = e <= 1
+        o.add(fill(170, 205, 255), glass, alpha=.09)
+        o.add(fill(190, 220, 255), glass & (e > .84), alpha=.22)
+        o.add(fill(238, 184, 60) * (1.1 - (X - 40) / 500)[..., None], glass & (Y < 44 + 22 * ((X - 162) / 150) ** 2), alpha=.72)
+        o.add(fill(255, 255, 255), (e > .70) & (e < .82) & (X < 118) & (Y < 112) & (Y > 30), alpha=.55)
+        o.add(fill(240, 243, 250) * (1.04 - (X - 20) / 900)[..., None], (e <= 1.04) & (e > .965))
+        m, th, d = shell(grow(10), mid, psi)
+        ring = m & (Y > 252) & (Y < 278)
+        o.add(fill(232, 235, 242), ring, d)
+        o.add(fill(52, 100, 210), ring & (np.abs(Y - 265) < 3.5), d)
+        for s in (-np.pi / 2, np.pi / 2):
+            a = psi + s
+            if np.cos(a) > -.2:
+                px = 162 + 148 * np.sin(a); w = 11 + 17 * max(0, np.cos(a))
+                r = ((X - px) / w) ** 2 + ((Y - 128) / 36) ** 2
+                o.add(fill(228, 232, 240) * (1.05 - .25 * (X - px) / w)[..., None], r <= 1)
+                o.add(fill(70, 78, 98), r <= .3)
     if name == 'wizard':
         v = np.clip((42 - rows) / 150, 0, 1)
         half = np.where((rows >= -108) & (rows <= 60), 76 * (1 - v) ** 1.05, 0)
@@ -218,7 +244,7 @@ def render(job):
         put(lens, (np.abs(qx + qy * .8 + .35) < .11) | (np.abs(qx + qy * .8 + .05) < .04), (168, 190, 226))
         o.add(lens, e <= 1, alpha=.95)
     for suffix, layer in (('', o), ('b', back)):
-        if suffix and name not in ('cape', 'ninja'): continue
+        if suffix and name not in ('space', 'ninja'): continue
         rgba = np.dstack([layer.c * layer.a[..., None], layer.a * 255]).astype(np.float32)
         h, w = 630 * 3 // 2, 324 * 3 // 2
         small = rgba.reshape(h, 2, w, 2, 4).mean((1, 3))
@@ -226,7 +252,7 @@ def render(job):
         img = np.dstack([np.clip(small[..., :3] / a, 0, 255), small[..., 3]]).astype(np.uint8)
         Image.fromarray(img, 'RGBA').save(f'{A}/wear/{name}{suffix}_{fi}.webp', quality=88, method=3)
 
-NAMES = ['tux', 'hoodie', 'hoodie2', 'hoodie3', 'hoodie4', 'hoodie5', 'jersey', 'jersey2', 'jersey3', 'jersey4', 'jersey5', 'jersey6', 'space', 'cowboy', 'labcoat', 'ninja', 'sailor', 'pyjama', 'varsity', 'wizard', 'chef', 'chain', 'cape', 'shades']
+NAMES = ['tux', 'hoodie', 'hoodie2', 'hoodie3', 'hoodie4', 'hoodie5', 'jersey', 'jersey2', 'jersey3', 'jersey4', 'jersey5', 'jersey6', 'space', 'cowboy', 'ninja', 'sailor', 'pyjama', 'varsity', 'wizard', 'chef', 'chain', 'shades']
 
 def preview(path, names, frames):
     rows = []
@@ -237,7 +263,7 @@ def preview(path, names, frames):
             def put_(f, box):
                 im = Image.open(f).convert('RGBA'); im = im.resize((486, box[1]), Image.LANCZOS) if box[1] != im.height else im
                 cv.alpha_composite(im, (0, box[0]))
-            if n in ('cape', 'ninja'): put_(f'{A}/wear/{n}b_{fi}.webp', (0, 945))
+            if n in ('space', 'ninja'): put_(f'{A}/wear/{n}b_{fi}.webp', (0, 945))
             for b in ('under', 'body'): put_(f'{A}/{b}_{fi}.png', (180, 765))
             put_(f'{A}/wear/{n}_{fi}.webp', (0, 945))
             row.append(cv.crop((0, 0, 486, 870)))

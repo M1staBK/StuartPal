@@ -1968,6 +1968,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
     private val tongueMesh = TongueMesh()
     private var wearing: List<Wearable> = emptyList()
     private var suited = false
+    private var cape: ClothCape? = null
     private var layers = listOf<String>()
     private var cloth: Pair<Int, Int>? = null
     private var partying = false
@@ -2021,6 +2022,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         cloth = layers.firstNotNullOfOrNull { Wardrobe.CLOTHES[it] }
         suited = "suit" in ids || cloth != null
         armWhite = null; legWhite = null
+        cape = if ("cape" in ids) cape ?: ClothCape() else null
         partying = "party" in ids
         invalidate()
     }
@@ -2686,7 +2688,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         pLid.colorFilter = lidRed; pLidEdge.colorFilter = lidRed      // eyelids match the skin
 
         // far leg, near leg
-        for (id in layers) if (id == "cape" || id == "ninja") Wardrobe.draw(c, context.assets, "${id}b", fi)
+        for (id in layers) if (id == "ninja" || id == "space") Wardrobe.draw(c, context.assets, "${id}b", fi)
         drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
         drawLeg(c, legA, sdA, sdA * Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
 
@@ -2712,6 +2714,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         val nearBefore = watching || (!armsOver && !fromBehind && !nearFront)
         // facing us or facing away, every pose is layered like the wave: the whole arm behind the torso first
         val sideOn = abs(cs) < 0.6f
+        cape?.draw(c, psi, cx / k + rock * 4f, cy / k - bob, front = false)
         if (farBefore || !sideOn) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (nearBefore || !sideOn) drawArm(c, nearArm, nearSd, nearSd * Spec.ARM_LAT * cs, psi, armBmp)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = true)
@@ -2720,6 +2723,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         drawPart(c, body)
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
+        cape?.draw(c, psi, cx / k + rock * 4f, cy / k - bob, front = true)
         for (id in layers) Wardrobe.draw(c, context.assets, id, fi)
         if ("ninja" !in layers) drawMouth(c, fi)        // the mask covers it
         drawHorn(c, fi, psi)
