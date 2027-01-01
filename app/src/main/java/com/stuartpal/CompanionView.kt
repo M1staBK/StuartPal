@@ -2016,7 +2016,8 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
 
     fun wear(ids: Set<String>) {
         wearing = Cosmetics.ALL.map { it.first }.filter { it in ids }.mapNotNull { Cosmetics.make(it) }     // suit under hats
-        layers = Cosmetics.ALL.map { it.first }.filter { it in ids && Wardrobe.has(it) }
+        val order = Cosmetics.ALL.map { it.first }
+        layers = ids.filter { Wardrobe.has(it) }.sortedBy { order.indexOf(Cosmetics.base(it)) }
         cloth = layers.firstNotNullOfOrNull { Wardrobe.CLOTHES[it] }
         suited = "suit" in ids || cloth != null
         armWhite = null; legWhite = null
@@ -2685,7 +2686,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         pLid.colorFilter = lidRed; pLidEdge.colorFilter = lidRed      // eyelids match the skin
 
         // far leg, near leg
-        if ("cape" in layers) Wardrobe.draw(c, context.assets, "capeb", fi)
+        for (id in layers) if (id == "cape" || id == "ninja") Wardrobe.draw(c, context.assets, "${id}b", fi)
         drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
         drawLeg(c, legA, sdA, sdA * Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
 
@@ -2720,7 +2721,7 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         if (morph > 0.01f) drawRedWig(c, fi, psi, morph, behind = false)
         for (item in wearing) item.draw(c, psi, cx / k + rock * 4f, cy / k - bob)
         for (id in layers) Wardrobe.draw(c, context.assets, id, fi)
-        drawMouth(c, fi)
+        if ("ninja" !in layers) drawMouth(c, fi)        // the mask covers it
         drawHorn(c, fi, psi)
         if (sideOn) {
             if (!farBefore) drawArm(c, farArm, farSd, farSd * Spec.ARM_LAT * cs, psi, armBmp)

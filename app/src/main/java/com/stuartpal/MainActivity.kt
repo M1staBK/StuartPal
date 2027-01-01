@@ -205,16 +205,22 @@ class MainActivity : Activity() {
         style.addView(wardrobe)
         val worn = Cosmetics.worn(prefs.getString("cosmetics", null)).toMutableSet()
         model.wear(worn)
-        for ((id, name) in Cosmetics.ALL) tile(wardrobe, id, name) { b ->
-            if (!worn.remove(id)) {
-                if (id in Cosmetics.HEAD) worn.removeAll(Cosmetics.HEAD)   // one hat at a time
-                if (id in Cosmetics.BODY) worn.removeAll(Cosmetics.BODY)
-                worn.add(id)
+        for ((id, name) in Cosmetics.ALL) tile(wardrobe, id, name) { _ ->
+            val current = worn.firstOrNull { Cosmetics.base(it) == id }
+            val next = if (current == null) 1 else (current.removePrefix(id).toIntOrNull() ?: 1) + 1
+            val kits = Cosmetics.KITS[id]
+            current?.let { worn.remove(it) }
+            if (current == null || (kits != null && next <= kits.size)) {    // after the last colour, it comes off
+                if (id in Cosmetics.HEAD) worn.removeAll { Cosmetics.base(it) in Cosmetics.HEAD }
+                if (id in Cosmetics.BODY) worn.removeAll { Cosmetics.base(it) in Cosmetics.BODY }
+                worn.add(if (next == 1) id else "$id$next")
+                if (kits != null) android.widget.Toast.makeText(this@MainActivity, "$name: ${kits[next - 1]}", android.widget.Toast.LENGTH_SHORT).show()
             }
-            for (i in 0 until wardrobe.childCount) wardrobe.getChildAt(i).alpha = if (Cosmetics.ALL[i].first in worn) 1f else 0.35f
+            for (i in 0 until wardrobe.childCount) wardrobe.getChildAt(i).alpha =
+                if (worn.any { Cosmetics.base(it) == Cosmetics.ALL[i].first }) 1f else 0.35f
             prefs.edit().putString("cosmetics", worn.joinToString(",")).apply()
             model.wear(worn); service()?.dress()
-        }.alpha = if (id in worn) 1f else 0.35f
+        }.alpha = if (worn.any { Cosmetics.base(it) == id }) 1f else 0.35f
 
         fun deskName() = "Gaming desk colour: " + prefs.getString("deskColor", "Red")
         style.addView(button(deskName()) {}.apply {

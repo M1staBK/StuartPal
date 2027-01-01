@@ -15,14 +15,22 @@ object Cosmetics {
     val ALL = listOf("suit" to "White suit", "santa" to "Santa hat", "party" to "Party hat",
         "tux" to "Tuxedo", "hoodie" to "Hoodie", "jersey" to "Jersey", "space" to "Space suit", "cowboy" to "Cowboy",
         "labcoat" to "Lab coat", "ninja" to "Ninja", "sailor" to "Sailor", "pyjama" to "Pyjamas", "varsity" to "Varsity",
-        "wizard" to "Wizard hat", "chef" to "Chef hat", "chain" to "Gold chain", "cape" to "Cape", "shades" to "Shades")
+        "wizard" to "Wizard hat", "chef" to "Chef", "chain" to "Gold chain", "cape" to "Cape", "shades" to "Shades")
 
     /** Only one of these fits on his head at a time. */
     val HEAD = setOf("santa", "party", "wizard", "chef", "cowboy")
     /** And one set of clothes. */
-    val BODY = setOf("suit", "tux", "hoodie", "jersey", "space", "cowboy", "labcoat", "ninja", "sailor", "pyjama", "varsity")
+    val BODY = setOf("suit", "tux", "hoodie", "jersey", "space", "cowboy", "labcoat", "ninja", "sailor", "pyjama", "varsity", "chef")
 
-    fun worn(saved: String?): Set<String> = (saved ?: "").split(',').filter { id -> ALL.any { it.first == id } }.toSet()
+    /** Tiles that change colour on every tap; kit 1 is the plain id, then id2, id3... */
+    val KITS = mapOf("hoodie" to listOf("Red", "Blue", "Black", "Green", "Purple"),
+        "jersey" to listOf("Red", "Blue stripes", "Green hoops", "Gold", "Black stripes", "Sky blue"))
+    fun base(id: String) = id.trimEnd { it.isDigit() }
+
+    fun worn(saved: String?): Set<String> = (saved ?: "").split(',').filter { id ->
+        val b = base(id)
+        ALL.any { it.first == b } && (id == b || (id.removePrefix(b).toIntOrNull() ?: 0) in 2..(KITS[b]?.size ?: 1))
+    }.toSet()
 
     internal fun make(id: String): Wearable? = when (id) {
         "santa" -> SantaHat()
