@@ -2688,7 +2688,6 @@ class CompanionView(private val ctx: Context, sizeDp: Float, ringDp: Float = 38f
         pLid.colorFilter = lidRed; pLidEdge.colorFilter = lidRed      // eyelids match the skin
 
         // far leg, near leg
-        for (id in layers) if (id == "ninja" || id == "space") Wardrobe.draw(c, context.assets, "${id}b", fi)
         drawLeg(c, legB, sdB, sdB * Spec.LEG_LAT * cs, liftB, psi, legBmp, shoe)
         drawLeg(c, legA, sdA, sdA * Spec.LEG_LAT * cs, liftA, psi, legBmp, shoe)
 

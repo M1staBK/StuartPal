@@ -263,7 +263,7 @@ def preview(path, names, frames):
             def put_(f, box):
                 im = Image.open(f).convert('RGBA'); im = im.resize((486, box[1]), Image.LANCZOS) if box[1] != im.height else im
                 cv.alpha_composite(im, (0, box[0]))
-            if n in ('space', 'ninja'): put_(f'{A}/wear/{n}b_{fi}.webp', (0, 945))
+            pass
             for b in ('under', 'body'): put_(f'{A}/{b}_{fi}.png', (180, 765))
             put_(f'{A}/wear/{n}_{fi}.webp', (0, 945))
             row.append(cv.crop((0, 0, 486, 870)))
